@@ -237,7 +237,7 @@ On first deployment, initialize the database:
 docker exec -it $(docker ps -q -f name=nexuscodex_doc-api) sh
 
 # Run Prisma migrations
-npx prisma migrate deploy
+/app/node_modules/.bin/prisma migrate deploy
 
 # Exit container
 exit
@@ -246,7 +246,7 @@ exit
 Or use Portainer console:
 1. **Containers** → **nexuscodex_doc-api**
 2. Click **"Console"** → **"Connect"**
-3. Run: `npx prisma migrate deploy`
+3. Run: `/app/node_modules/.bin/prisma migrate deploy`
 
 ---
 

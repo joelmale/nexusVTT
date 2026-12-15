@@ -23,18 +23,6 @@ RUN echo "apk refresh: $APK_REFRESH" && \
     adduser -S nodejs -u 1001 && \
     chown nodejs:nodejs /workspace
 
-# npm's own bundled undici/brace-expansion carry High advisories (Trivy
-# --ignore-unfixed) that even the latest npm release still ships. Swap in patched
-# copies of the same major so the scanned runtime image is clean.
-# APK_REFRESH keys this layer to the calendar week (CI passes it): Docker keys
-# layers on the command text, so without it a cached layer keeps the undici
-# that was current when it was built.
-ARG APK_REFRESH=unset
-RUN echo "npm patch refresh: $APK_REFRESH"; set -e; cd /tmp; N=/usr/local/lib/node_modules/npm/node_modules; \
-    for spec in undici@^6.28.1 brace-expansion@^5.0.11; do \
-      n=${spec%@*}; npm pack "$spec" --silent >/dev/null; \
-      rm -rf "$N/$n"; mkdir "$N/$n"; tar -xzf "$n"-*.tgz -C "$N/$n" --strip-components=1; \
-    done; rm -f /tmp/*.tgz; npm --version
 
 # Keep dependency installation independent from application source changes.
 COPY --chown=nodejs:nodejs package.json package-lock.json .npmrc ./
@@ -72,6 +60,11 @@ COPY --chown=nodejs:nodejs packages ./packages
 RUN node scripts/build-workspace-dependencies.mjs --workspace nexus-vtt && \
     npm run build:server --workspace=nexus-vtt
 
+USER root
+# Keep npm and its bundled dependencies out of the runtime filesystem.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
+USER nodejs
+
 # Default port — must match the server default (index.ts) and the health check below.
 # Override with PORT env var in docker-compose / Dockhand environment.
 ENV PORT=5001
@@ -80,7 +73,7 @@ ENV PORT=5001
 EXPOSE 5001
 
 # Health check
-# start-period must cover the postgres+redis wait loop before npm starts (~30-60s)
+# start-period must cover the postgres+redis wait loop before the server starts (~30-60s)
 # 127.0.0.1 is explicit to avoid Node.js v17+ resolving localhost to ::1 (IPv6) first
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
   CMD node -e "const port = process.env.PORT || 5000; require('http').get('http://127.0.0.1:' + port + '/health', (res) => process.exit(res.statusCode === 200 ? 0 : 1))"
@@ -98,4 +91,4 @@ LABEL org.opencontainers.image.title="Nexus VTT Backend" \
 
 WORKDIR /workspace/apps/vtt
 
-CMD ["npm", "run", "server:start"]
+CMD ["node", "dist/server/index.js"]

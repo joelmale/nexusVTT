@@ -148,6 +148,12 @@ enforces the Trivy HIGH/CRITICAL policy, which gates only findings with fixes
 to fail; build, scan infrastructure, and provenance errors can still fail jobs.
 CycloneDX SBOM generation runs outside PR events.
 
+The VTT backend, asset service, control API and Codex document services use
+npm during builds. Their runtime images omit npm and npx to avoid shipping
+their bundled dependencies. Run service commands directly with Node. For
+manual migrations inside the document API container, use
+`/app/node_modules/.bin/prisma migrate deploy` from its working directory.
+
 **Merge and delivery have different security gates.** The CI aggregate check
 allows security failures with a warning. Delivery requires its security workflow
 to succeed before promotion or Pages deployment. Delivery scans published images

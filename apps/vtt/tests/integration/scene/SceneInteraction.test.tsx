@@ -172,7 +172,8 @@ describe('Scene Interaction Integration Tests', () => {
     );
 
     // 1. Select the rectangle tool
-    const rectangleButton = screen.getByRole('button', { name: 'Rectangle' });
+    fireEvent.click(screen.getByRole('button', { name: 'Draw' }));
+    const rectangleButton = screen.getByLabelText('Rectangle');
     fireEvent.click(rectangleButton);
     expect(mockSetActiveTool).toHaveBeenCalledWith('rectangle');
     // Manually update state for next part of test

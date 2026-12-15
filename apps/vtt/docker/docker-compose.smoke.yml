@@ -30,7 +30,7 @@ services:
     build:
       context: ../../..
       dockerfile: apps/vtt/docker/asset-service.Dockerfile
-    command: ['npm', 'start', '--workspace', 'asset-service']
+    command: ['node', 'dist/services/asset-service/src/index.js']
     environment:
       NODE_ENV: production
       PORT: 5003

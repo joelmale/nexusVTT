@@ -1,24 +1,12 @@
 FROM node:26.13.1-alpine AS base
 
-# npm's own bundled undici/brace-expansion carry High advisories (Trivy
-# --ignore-unfixed) that even the latest npm release still ships. Swap in patched
-# copies of the same major so the scanned runtime image is clean.
-# APK_REFRESH keys this layer to the calendar week (CI passes it): Docker keys
-# layers on the command text, so without it a cached layer keeps the undici
-# that was current when it was built.
-ARG APK_REFRESH=unset
-RUN echo "npm patch refresh: $APK_REFRESH"; set -e; cd /tmp; N=/usr/local/lib/node_modules/npm/node_modules; \
-    for spec in undici@^6.28.1 brace-expansion@^5.0.11; do \
-      n=${spec%@*}; npm pack "$spec" --silent >/dev/null; \
-      rm -rf "$N/$n"; mkdir "$N/$n"; tar -xzf "$n"-*.tgz -C "$N/$n" --strip-components=1; \
-    done; rm -f /tmp/*.tgz; npm --version
 
 # Install OpenSSL for Prisma and git for SRD import
 # APK_REFRESH keys the apk layers to the calendar week (CI passes it), so a
 # cached "apk add" layer cannot keep shipping packages that have since been
 # fixed. Docker keys layers on the command text, not on the Alpine repository.
 ARG APK_REFRESH=unset
-RUN echo "apk refresh: $APK_REFRESH" && apk add --no-cache openssl git
+RUN echo "apk refresh: $APK_REFRESH" && apk upgrade --no-cache && apk add --no-cache openssl git
 
 # Install dependencies only when needed
 FROM base AS deps
@@ -62,6 +50,8 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace nexus-codex-doc-ap
 
 # Production image, copy all the files and run
 FROM base AS runner
+# Keep npm and its bundled dependencies out of the runtime filesystem.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 
 ENV NODE_ENV=production
@@ -104,4 +94,4 @@ LABEL org.opencontainers.image.title="Nexus Codex Document API" \
 # Run database migrations and start the compiled server. `exec` makes node PID 1
 # explicitly, so SIGTERM from `docker stop` reaches the server's shutdown handler
 # whatever the shell does (Alpine's busybox ash already execs the last command).
-CMD ["sh", "-c", "npx prisma migrate deploy && exec node dist/server.js"]
+CMD ["sh", "-c", "/app/node_modules/.bin/prisma migrate deploy && exec node dist/server.js"]

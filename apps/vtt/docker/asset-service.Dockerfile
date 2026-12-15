@@ -4,19 +4,8 @@ FROM node:26.13.1-alpine
 
 WORKDIR /workspace
 
-RUN apk add --no-cache dumb-init
-# npm's own bundled undici/brace-expansion carry High advisories (Trivy
-# --ignore-unfixed) that even the latest npm release still ships. Swap in patched
-# copies of the same major so the scanned runtime image is clean.
-# APK_REFRESH keys this layer to the calendar week (CI passes it): Docker keys
-# layers on the command text, so without it a cached layer keeps the undici
-# that was current when it was built.
 ARG APK_REFRESH=unset
-RUN echo "npm patch refresh: $APK_REFRESH"; set -e; cd /tmp; N=/usr/local/lib/node_modules/npm/node_modules; \
-    for spec in undici@^6.28.1 brace-expansion@^5.0.11; do \
-      n=${spec%@*}; npm pack "$spec" --silent >/dev/null; \
-      rm -rf "$N/$n"; mkdir "$N/$n"; tar -xzf "$n"-*.tgz -C "$N/$n" --strip-components=1; \
-    done; rm -f /tmp/*.tgz; npm --version
+RUN echo "apk refresh: $APK_REFRESH" && apk upgrade --no-cache && apk add --no-cache dumb-init
 
 COPY package.json package-lock.json .npmrc ./
 COPY apps/vtt/services/asset-service/package.json ./apps/vtt/services/asset-service/package.json
@@ -43,8 +32,10 @@ RUN addgroup -g 1001 -S nodejs && \
       /app/static-assets/assets /app/static-assets/users /app/assets-data && \
     chown -R nodejs:nodejs /workspace /app/static-assets /app/assets-data
 
+# Keep npm and its bundled dependencies out of the runtime filesystem.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 USER nodejs
-WORKDIR /workspace
+WORKDIR /workspace/apps/vtt/services/asset-service
 
 ENV PORT=5003
 ENV ASSETS_PATH=/workspace/static-assets
@@ -67,4 +58,4 @@ LABEL org.opencontainers.image.title="Nexus VTT Asset Service" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$COMMIT_SHA"
 
-CMD ["sh", "-c", "node /workspace/apps/vtt/scripts/ensure-library-assets.cjs --source \"$ASSET_SEED_SOURCE\" --target \"$LIBRARY_DATA_PATH\" && npm start --workspace=asset-service"]
+CMD ["sh", "-c", "node /workspace/apps/vtt/scripts/ensure-library-assets.cjs --source \"$ASSET_SEED_SOURCE\" --target \"$LIBRARY_DATA_PATH\" && exec node dist/services/asset-service/src/index.js"]

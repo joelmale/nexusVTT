@@ -19,18 +19,6 @@ FROM node:26.13.1-alpine AS base
 # force a fresh package install when a base-package CVE appears.
 ARG APK_REFRESH=2026-10-19
 RUN echo "apk refresh: $APK_REFRESH" && apk upgrade --no-cache && apk add --no-cache openssl
-# npm's own bundled undici/brace-expansion carry High advisories (Trivy
-# --ignore-unfixed) that even the latest npm release still ships. Swap in patched
-# copies of the same major so the scanned runtime image is clean.
-# APK_REFRESH keys this layer to the calendar week (CI passes it): Docker keys
-# layers on the command text, so without it a cached layer keeps the undici
-# that was current when it was built.
-ARG APK_REFRESH=unset
-RUN echo "npm patch refresh: $APK_REFRESH"; set -e; cd /tmp; N=/usr/local/lib/node_modules/npm/node_modules; \
-    for spec in undici@^6.28.1 brace-expansion@^5.0.11; do \
-      n=${spec%@*}; npm pack "$spec" --silent >/dev/null; \
-      rm -rf "$N/$n"; mkdir "$N/$n"; tar -xzf "$n"-*.tgz -C "$N/$n" --strip-components=1; \
-    done; rm -f /tmp/*.tgz; npm --version
 
 # Install dependencies only when needed
 FROM base AS deps
@@ -81,6 +69,8 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace nexus-codex-doc-pr
 
 # Production image, copy all the files and run
 FROM base AS runner
+# Keep npm and its bundled dependencies out of the runtime filesystem.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 
 ENV NODE_ENV=production

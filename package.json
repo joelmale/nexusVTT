@@ -79,6 +79,7 @@
       "uuid": "11.1.1"
     },
     "tinypool": "^2.1.2",
+    "websocket-driver": "0.8.3",
     "webpack-dev-server": {
       "body-parser": "1.20.9"
     }
