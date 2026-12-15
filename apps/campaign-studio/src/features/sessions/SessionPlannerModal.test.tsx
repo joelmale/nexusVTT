@@ -46,6 +46,37 @@ describe('SessionPlannerModal', () => {
     }
   });
 
+  it('previews changes and preserves custom beats on cancel, append and undo', async () => {
+    render(
+      <SessionPlannerModal
+        isOpen={true}
+        onClose={vi.fn()}
+        bundle={bundle}
+        store={mockStore}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId('tab-spine'));
+    const first = () => screen.getByLabelText('Step 1 Title');
+    fireEvent.change(first(), { target: { value: 'My hidden opening' } });
+    for (const name of [
+      'Cancel proposal',
+      'Add missing beats',
+      'Replace run sheet',
+    ]) {
+      await user.click(screen.getByTestId('generate-spine-btn'));
+      expect(first()).toHaveValue('My hidden opening');
+      await user.click(screen.getByRole('button', { name }));
+      if (name === 'Replace run sheet') {
+        expect(first()).not.toHaveValue('My hidden opening');
+        await user.click(
+          screen.getByRole('button', { name: 'Undo generation' }),
+        );
+      }
+      expect(first()).toHaveValue('My hidden opening');
+    }
+  });
+
   it('renders modal with default next session number and tabs', () => {
     render(
       <SessionPlannerModal

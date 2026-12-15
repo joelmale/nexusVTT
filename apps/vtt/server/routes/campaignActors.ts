@@ -81,6 +81,32 @@ export function registerCampaignActorRoutes(
   getSocketManager?: SocketManagerProvider,
   resolveHandoutUrl: HandoutUrlResolver = createHandoutUrlResolver(),
 ): void {
+  async function checkReveal(
+    command: ReturnType<typeof domainCommandSchema.parse>,
+    room?: string,
+  ) {
+    const payload = command.payload;
+    if (payload.type !== 'RevealHandout' || !payload.stepId) return true;
+    const active =
+      (await db.campaignPrep.getActiveSessionPlanActivation(
+        command.campaignId,
+        room,
+      )) ??
+      (room
+        ? await db.campaignPrep.getActiveSessionPlanActivation(
+            command.campaignId,
+          )
+        : null);
+    const step = active?.plan.steps.find((item) => item.id === payload.stepId);
+    return (
+      step?.type === 'share-handout' &&
+      step.visibility === 'players' &&
+      !!step.publicText?.trim() &&
+      step.assetRef.assetId === payload.assetRef.assetId &&
+      step.title === payload.title
+    );
+  }
+
   async function authorize(
     req: express.Request,
     res: express.Response,
@@ -125,11 +151,9 @@ export function registerCampaignActorRoutes(
       const access = await authorize(req, res, campaignId);
       if (!access) return;
       if (!access.isDm)
-        return res
-          .status(403)
-          .json({
-            error: 'Only the campaign DM can inspect a prepared encounter.',
-          });
+        return res.status(403).json({
+          error: 'Only the campaign DM can inspect a prepared encounter.',
+        });
       const run = await db.encounterRuns.getRunById(req.params.runId);
       if (!run || run.campaignId !== campaignId)
         return res.status(404).json({ error: 'Encounter run not found.' });
@@ -267,6 +291,18 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
+      if (
+        command.payload.type === 'RevealHandout' &&
+        (!access.isDm ||
+          !(await checkReveal(
+            command,
+            requestRoomId(req.headers['x-room-id']),
+          )))
+      ) {
+        return res
+          .status(403)
+          .json({ error: 'Review and republish the handout before sharing.' });
+      }
       const { receipt, duplicate } = await db.domainCommands.execute(command, {
         principalId: access.principalId,
         isDm: access.isDm,
@@ -335,6 +371,18 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
+      if (
+        command.payload.type === 'RevealHandout' &&
+        (!access.isDm ||
+          !(await checkReveal(
+            command,
+            requestRoomId(req.headers['x-room-id']),
+          )))
+      ) {
+        return res
+          .status(403)
+          .json({ error: 'Review and republish the handout before sharing.' });
+      }
       const { receipt, duplicate } = await db.domainCommands.execute(command, {
         principalId: access.principalId,
         isDm: access.isDm,

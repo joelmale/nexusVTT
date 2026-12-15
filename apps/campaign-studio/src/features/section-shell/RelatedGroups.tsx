@@ -5,6 +5,7 @@ import {
   type EntityRef,
 } from '@/demo/fixture-registry';
 
+import { usePlayerView } from '@/features/player-view';
 import { EntityChip, EntityLink } from './EntityLink';
 import { ENTITY_KIND_LABELS } from './entityMeta';
 import styles from './RelatedGroups.module.css';
@@ -50,6 +51,8 @@ export function RelatedGroups({
   heading,
 }: RelatedGroupsProps) {
   const { bundle } = useSectionBundle();
+  const { isPlayerView } = usePlayerView();
+  if (isPlayerView) return null;
   const seen = new Set<string>(entityId ? [entityId] : []);
   const byKind = new Map<EntityKind, EntityRef[]>();
   const unresolved: string[] = [];

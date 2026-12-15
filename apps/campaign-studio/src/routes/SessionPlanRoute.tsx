@@ -185,7 +185,30 @@ function SessionPlanContent({
       planTitle: activeModel.title,
       revision: activeModel.revision,
       sceneMapPath: activeModel.sceneMapPath,
-      steps,
+      steps: steps.map((step) => {
+        if (
+          step.command !== 'Share handout' &&
+          step.command !== 'share-handout'
+        )
+          return step;
+        const source = bundle?.handouts.find(
+          (item) => item.id === step.objectId,
+        );
+        if (
+          !source ||
+          source.visibility !== 'shared' ||
+          (source.audience && source.audience !== 'all')
+        ) {
+          throw new Error(
+            'Replace the private or missing handout with a public handout before sharing.',
+          );
+        }
+        return {
+          ...step,
+          title: source.title,
+          handoutBody: source.body ?? source.content.join('\n\n'),
+        };
+      }),
     };
   }
 

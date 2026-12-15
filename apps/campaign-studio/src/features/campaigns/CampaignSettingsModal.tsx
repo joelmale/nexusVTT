@@ -18,10 +18,12 @@ import {
 } from '@/services/campaign-api';
 
 import { useCampaignContext } from './CampaignContext';
+import { CampaignRecovery } from './CampaignRecovery';
 import { CampaignMembersSection } from './CampaignMembersSection';
 import styles from './CampaignSettingsModal.module.css';
 
 export interface CampaignSettingsModalProps {
+  onRestored?: () => Promise<unknown>;
   isOpen: boolean;
   onClose: () => void;
   campaign?: {
@@ -37,6 +39,7 @@ export interface CampaignSettingsModalProps {
 }
 
 export function CampaignSettingsModal({
+  onRestored,
   isOpen,
   onClose,
   campaign: propCampaign,
@@ -131,9 +134,7 @@ export function CampaignSettingsModal({
       navigate('/campaigns');
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : 'Failed to delete campaign.',
+        err instanceof Error ? err.message : 'Failed to delete campaign.',
       );
       setPending(false);
     }
@@ -167,7 +168,8 @@ export function CampaignSettingsModal({
             <div className={styles.readOnlyNotice} role="status">
               <AlertTriangle size={18} aria-hidden="true" />
               <span>
-                This example fixture is read-only. Settings cannot be edited or deleted.
+                This example fixture is read-only. Settings cannot be edited or
+                deleted.
               </span>
             </div>
           )}
@@ -224,7 +226,9 @@ export function CampaignSettingsModal({
                 role="radio"
                 type="button"
               >
-                <strong className={styles.formatOptionTitle}>2014 Legacy</strong>
+                <strong className={styles.formatOptionTitle}>
+                  2014 Legacy
+                </strong>
                 <span className={styles.formatOptionDesc}>
                   Classic 5e SRD rules
                 </span>
@@ -284,18 +288,28 @@ export function CampaignSettingsModal({
             </select>
           </label>
 
+          {isEditable && isOwner && (
+            <CampaignRecovery
+              onRestored={onRestored ?? reload}
+              key={campaign.id}
+              campaignId={campaign.id}
+            />
+          )}
           {isEditable && <CampaignMembersSection campaignId={campaign.id} />}
 
           {isEditable && isOwner && (
             <div className={styles.dangerSection}>
               <h3 className={styles.dangerHeader}>Danger Zone</h3>
               <p className={styles.dangerText}>
-                Deleting this campaign permanently removes all world notes, NPCs, factions,
-                and session plans. This action cannot be undone.
+                Deleting this campaign permanently removes all world notes,
+                NPCs, factions, and session plans. This action cannot be undone.
               </p>
               {confirmingDelete ? (
                 <div className={styles.dangerConfirmBox}>
-                  <strong>Are you sure you want to delete &ldquo;{campaign.name}&rdquo;?</strong>
+                  <strong>
+                    Are you sure you want to delete &ldquo;{campaign.name}
+                    &rdquo;?
+                  </strong>
                   <div className={styles.dangerActions}>
                     <button
                       className={`${styles.button} ${styles.dangerButtonSolid}`}

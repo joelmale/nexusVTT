@@ -99,6 +99,7 @@ const mockPlan = {
       estimatedMinutes: 5,
       visibility: 'players' as const,
       type: 'share-handout' as const,
+      publicText: 'A crate arrived.',
       assetRef: {
         target: 'asset' as const,
         assetId: 'asset-map-1',
@@ -888,6 +889,7 @@ describe('SessionPlanPanel', () => {
           estimatedMinutes: 2,
           visibility: 'players' as const,
           type: 'share-handout' as const,
+          publicText: 'A crate arrived.',
           track: 'parallel' as const,
           assetRef: {
             target: 'asset' as const,

@@ -1,7 +1,4 @@
-import type {
-  CampaignFixtureBundle,
-  InboxNote,
-} from '@/demo/fixture-registry';
+import type { CampaignFixtureBundle, InboxNote } from '@/demo/fixture-registry';
 
 /**
  * Returns true if the note has not been triaged to another entity yet.
@@ -26,7 +23,9 @@ export interface InboxStats {
 /**
  * Computes high-level counts for the inbox.
  */
-export function computeInboxStats(notes: readonly InboxNote[] = []): InboxStats {
+export function computeInboxStats(
+  notes: readonly InboxNote[] = [],
+): InboxStats {
   const total = notes.length;
   const unfiled = notes.filter(isUnfiled).length;
   const triaged = total - unfiled;
@@ -69,7 +68,10 @@ export function filterInboxNotes(
 export function extractFirstLineTitle(text: string, maxLength = 60): string {
   const trimmed = text.trim();
   if (!trimmed) return 'Untitled';
-  const firstLine = trimmed.split('\n')[0].replace(/^[#*\->\s]+/, '').trim();
+  const firstLine = trimmed
+    .split('\n')[0]
+    .replace(/^[#*\->\s]+/, '')
+    .trim();
   if (!firstLine) return 'Untitled';
   if (firstLine.length <= maxLength) return firstLine;
   return `${firstLine.slice(0, maxLength - 1)}…`;
@@ -81,15 +83,13 @@ export function extractFirstLineTitle(text: string, maxLength = 60): string {
 export function triageToNpcDraft(text: string): {
   name: string;
   role: string;
-  summary: string;
-  notes: string;
+  motivation: string;
 } {
   const name = extractFirstLineTitle(text, 40);
   return {
     name,
     role: 'Contact',
-    summary: name,
-    notes: text.trim(),
+    motivation: text.trim(),
   };
 }
 
@@ -98,13 +98,13 @@ export function triageToNpcDraft(text: string): {
  */
 export function triageToQuestDraft(text: string): {
   title: string;
-  description: string;
+  summary: string;
   status: 'active';
 } {
   const title = extractFirstLineTitle(text, 60);
   return {
     title,
-    description: text.trim(),
+    summary: text.trim(),
     status: 'active',
   };
 }

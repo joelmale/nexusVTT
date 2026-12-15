@@ -656,17 +656,24 @@ async function buildContractSteps(
       continue;
     }
 
-    if (step.command === 'Share handout') {
+    if (step.command === 'Share handout' || step.command === 'share-handout') {
+      const publicText = mentionsToPlainText(step.handoutBody ?? '').trim();
+      if (step.visibility !== 'shared' || !step.title.trim() || !publicText) {
+        throw new Error(
+          'Choose a shared handout with a player title and text before publishing.',
+        );
+      }
       const asset = await ensureTextAsset(
         userId,
         assets,
         step.title,
-        mentionsToPlainText(step.handoutBody ?? step.body ?? step.title),
+        publicText,
         `${campaignId}:${step.objectId || step.id}`,
       );
       result.push({
         ...base,
         type: 'share-handout',
+        publicText,
         assetRef: { target: 'asset', assetId: asset.id },
       });
       continue;

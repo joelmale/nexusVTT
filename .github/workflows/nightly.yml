@@ -116,6 +116,10 @@ jobs:
         run: npm run build:contracts
         working-directory: ${{ github.workspace }}
 
+      - name: Check Studio campaign search at four sizes
+        run: npm test --workspace @nexus/campaign-studio -- src/features/search/search.test.tsx
+        working-directory: ${{ github.workspace }}
+
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 

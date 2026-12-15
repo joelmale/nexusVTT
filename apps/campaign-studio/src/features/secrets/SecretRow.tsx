@@ -44,6 +44,8 @@ export function SecretRow({
   return (
     <article
       className={`${styles.row} ${secret.revealed ? styles.revealed : styles.unrevealed}`}
+      id={`secret-${secret.id}`}
+      tabIndex={-1}
       data-testid={`secret-row-${secret.id}`}
     >
       <div className={styles.topRow}>
@@ -135,7 +137,8 @@ export function SecretRow({
             {secret.attachedTo.map((att) => {
               const ref = resolveEntity(bundle, att.id);
               const label = resolveAttachmentLabel(bundle, att.kind, att.id);
-              const KindIcon = ENTITY_ICONS[att.kind as keyof typeof ENTITY_ICONS];
+              const KindIcon =
+                ENTITY_ICONS[att.kind as keyof typeof ENTITY_ICONS];
 
               const body = (
                 <>

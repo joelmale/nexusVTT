@@ -135,7 +135,7 @@ describe('publishSessionPlan', () => {
           visibility: 'dm-only',
         },
         {
-          body: 'The sealed gate will open at midnight.',
+          handoutBody: 'The sealed gate will open at midnight.',
           command: 'Share handout',
           durationMinutes: 0,
           id: 'handout-step',
@@ -916,24 +916,26 @@ describe('createSceneTemplateFromMap', () => {
 
   it('creates scene template with authored grid, lighting, and fog preset values', async () => {
     let createdPayload: Record<string, unknown> | undefined;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, requestInit) => {
-      const path = String(request);
-      if (path === '/api/users/profile') return json({ id: 'dm-1' });
-      if (path.includes('/prep/objects')) {
-        const body = JSON.parse(String(requestInit?.body));
-        createdPayload = body.data;
-        return json({
-          object: {
-            id: 'scene-789',
-            kind: 'scene-template',
-            title: body.data.name,
-            currentRevision: 1,
-            status: 'draft',
-          },
-        });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async (request, requestInit) => {
+        const path = String(request);
+        if (path === '/api/users/profile') return json({ id: 'dm-1' });
+        if (path.includes('/prep/objects')) {
+          const body = JSON.parse(String(requestInit?.body));
+          createdPayload = body.data;
+          return json({
+            object: {
+              id: 'scene-789',
+              kind: 'scene-template',
+              title: body.data.name,
+              currentRevision: 1,
+              status: 'draft',
+            },
+          });
+        }
+        throw new Error(`Unexpected request: ${path}`);
+      },
+    );
 
     const res = await createSceneTemplateFromMap({
       campaignId: CAMPAIGN_ID,
@@ -979,24 +981,26 @@ describe('createSceneTemplateFromMap', () => {
 
   it('falls back to default grid, lighting, and unexplored fog when omitted', async () => {
     let createdPayload: Record<string, unknown> | undefined;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async (request, requestInit) => {
-      const path = String(request);
-      if (path === '/api/users/profile') return json({ id: 'dm-1' });
-      if (path.includes('/prep/objects')) {
-        const body = JSON.parse(String(requestInit?.body));
-        createdPayload = body.data;
-        return json({
-          object: {
-            id: 'scene-def',
-            kind: 'scene-template',
-            title: body.data.name,
-            currentRevision: 1,
-            status: 'draft',
-          },
-        });
-      }
-      throw new Error(`Unexpected request: ${path}`);
-    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async (request, requestInit) => {
+        const path = String(request);
+        if (path === '/api/users/profile') return json({ id: 'dm-1' });
+        if (path.includes('/prep/objects')) {
+          const body = JSON.parse(String(requestInit?.body));
+          createdPayload = body.data;
+          return json({
+            object: {
+              id: 'scene-def',
+              kind: 'scene-template',
+              title: body.data.name,
+              currentRevision: 1,
+              status: 'draft',
+            },
+          });
+        }
+        throw new Error(`Unexpected request: ${path}`);
+      },
+    );
 
     await createSceneTemplateFromMap({
       campaignId: CAMPAIGN_ID,

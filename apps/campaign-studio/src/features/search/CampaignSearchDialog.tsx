@@ -1,4 +1,5 @@
 import {
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -6,10 +7,15 @@ import {
   useState,
   type KeyboardEvent,
 } from 'react';
+import { usePlayerView } from '@/features/player-view';
 import BookOpen from 'lucide-react/dist/esm/icons/book-open';
-import { useNavigate } from 'react-router-dom';
+import { SearchReturn } from './SearchReturn';
+import { useLocation, useNavigate } from 'react-router-dom';
 
-import { ENTITY_ICONS, ENTITY_KIND_LABELS } from '@/features/section-shell/entityMeta';
+import {
+  ENTITY_ICONS,
+  ENTITY_KIND_LABELS,
+} from '@/features/section-shell/entityMeta';
 import { useSectionBundle } from '@/features/section-shell/SectionContext';
 
 import styles from './CampaignSearchDialog.module.css';
@@ -24,8 +30,14 @@ interface CampaignSearchDialogProps {
  * Search over the open campaign. Arrow keys move through results, Enter opens
  * one, Escape closes and returns focus to where the dialog was opened from.
  */
-export function CampaignSearchDialog({ open, onClose }: CampaignSearchDialogProps) {
+export function CampaignSearchDialog({
+  open,
+  onClose,
+}: CampaignSearchDialogProps) {
   const { bundle, basePath } = useSectionBundle();
+  const { isPlayerView } = usePlayerView();
+  const { key } = useLocation();
+  const searchReturn = useContext(SearchReturn);
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
@@ -33,22 +45,41 @@ export function CampaignSearchDialog({ open, onClose }: CampaignSearchDialogProp
   const opener = useRef<HTMLElement | null>(null);
   const listId = useId();
 
-  const results = useMemo(() => searchCampaign(bundle, query), [bundle, query]);
+  const results = useMemo(
+    () => (isPlayerView ? [] : searchCampaign(bundle, query)),
+    [bundle, query, isPlayerView],
+  );
 
   useEffect(() => {
     if (!open) return;
+    if (isPlayerView) return;
     opener.current = document.activeElement as HTMLElement | null;
-    setQuery('');
-    setHighlight(0);
+    const previous = searchReturn?.current;
+    setQuery(previous?.key === key ? previous.query : '');
+    setHighlight(previous?.key === key ? previous.highlight : 0);
     inputRef.current?.focus();
     return () => opener.current?.focus?.();
-  }, [open]);
+  }, [open, isPlayerView, key, searchReturn]);
 
-  if (!open) return null;
+  useEffect(() => {
+    if (open && highlight >= results.length) setHighlight(0);
+    if (open)
+      document
+        .getElementById(listId + '-' + highlight)
+        ?.scrollIntoView?.({ block: 'nearest' });
+  }, [highlight, open, results, listId]);
+
+  function dismiss() {
+    if (searchReturn) searchReturn.current = null;
+    onClose();
+  }
+
+  if (!open || isPlayerView) return null;
 
   const choose = (index: number) => {
     const result = results[index];
     if (!result?.entity.href) return;
+    if (searchReturn) searchReturn.current = { key, query, highlight: index };
     onClose();
     navigate(`${basePath}${result.entity.href}`);
   };
@@ -56,13 +87,15 @@ export function CampaignSearchDialog({ open, onClose }: CampaignSearchDialogProp
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key === 'Escape') {
       event.preventDefault();
-      onClose();
+      dismiss();
     } else if (event.key === 'ArrowDown' && results.length > 0) {
       event.preventDefault();
       setHighlight((current) => (current + 1) % results.length);
     } else if (event.key === 'ArrowUp' && results.length > 0) {
       event.preventDefault();
-      setHighlight((current) => (current + results.length - 1) % results.length);
+      setHighlight(
+        (current) => (current + results.length - 1) % results.length,
+      );
     } else if (event.key === 'Enter') {
       event.preventDefault();
       choose(highlight);
@@ -71,7 +104,7 @@ export function CampaignSearchDialog({ open, onClose }: CampaignSearchDialogProp
 
   const hasQuery = query.trim().length > 0;
   return (
-    <div className={styles.backdrop} onMouseDown={onClose}>
+    <div className={styles.backdrop} onMouseDown={dismiss}>
       <div
         aria-label="Search campaign"
         aria-modal="true"

@@ -1300,6 +1300,26 @@ function buildBundle(
   const handouts = list<CampaignHandout>('handout').sort(
     (a, b) => (a.order ?? 0) - (b.order ?? 0),
   );
+  // Notes are the current authoring surface. Never widen selected-character audiences.
+  for (const note of notes) {
+    if (note.audience !== 'all' || !note.body.trim()) continue;
+    handouts.push({
+      id: note.id,
+      campaignId: summary.id,
+      kind: 'handout',
+      title: note.title,
+      body: note.body,
+      content: splitParagraphs(note.body),
+      summary: '',
+      visibility: 'shared',
+      audience: 'all',
+      sessionIds: note.anchor.type === 'session' ? [note.anchor.id] : [],
+      clueIds: [],
+      questIds: [],
+      locationIds: [],
+      factionIds: [],
+    });
+  }
   const folders = list<FolderRecord>('handout-folder')
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
     .map((folder) => {
@@ -2257,8 +2277,7 @@ export function remap(
   }
   if (Array.isArray(out.attachedTo)) {
     out.attachedTo = out.attachedTo.filter(isRecord).flatMap((att) => {
-      const mapped =
-        typeof att.id === 'string' ? idMap.get(att.id) : undefined;
+      const mapped = typeof att.id === 'string' ? idMap.get(att.id) : undefined;
       return mapped ? [{ kind: str(att.kind), id: mapped }] : [];
     });
   }

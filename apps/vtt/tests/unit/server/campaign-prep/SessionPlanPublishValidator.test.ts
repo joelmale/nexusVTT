@@ -88,6 +88,7 @@ function createGlassHarborPlan(): SessionPlan {
       {
         id: '10000000-0000-4000-8000-000000000004',
         type: 'share-handout',
+        publicText: 'A crate arrived at dawn.',
         title: 'Burned Shipping Ledger',
         estimatedMinutes: 5,
         visibility: 'players',
@@ -157,6 +158,19 @@ function createResolver(
 
 describe('SessionPlanPublishValidator', () => {
   const context = { campaignId: IDS.campaign, principalId: 'dm-1' };
+
+  it('requires explicit public handout text and player visibility', async () => {
+    const validator = new SessionPlanPublishValidator(createResolver());
+    for (const patch of [
+      { publicText: undefined },
+      { publicText: ' ' },
+      { visibility: 'dm-only' },
+    ]) {
+      const plan = createGlassHarborPlan();
+      Object.assign(plan.steps[3], patch);
+      expect((await validator.validate(plan, context)).canPublish).toBe(false);
+    }
+  });
 
   it('accepts the complete Glass Harbor publishing manifest', async () => {
     const resolver = createResolver();

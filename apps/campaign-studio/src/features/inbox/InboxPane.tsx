@@ -8,8 +8,12 @@ import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
 
 import type { InboxNote } from '@/demo/fixture-registry';
+import { EntityLink } from '@/features/section-shell/EntityLink';
 import { MentionText } from '@/features/mentions/MentionText';
-import { FilterBar, type FilterFacet } from '@/features/section-shell/FilterBar';
+import {
+  FilterBar,
+  type FilterFacet,
+} from '@/features/section-shell/FilterBar';
 import { useSectionBundle } from '@/features/section-shell/SectionContext';
 import { useSectionQuery } from '@/features/section-shell/useSectionQuery';
 
@@ -158,6 +162,36 @@ export function InboxPane({ className }: InboxPaneProps) {
     }
   };
 
+  async function appendIdea(
+    note: InboxNote,
+    kind: 'npc' | 'quest',
+    id: string,
+  ) {
+    const current =
+      kind === 'npc'
+        ? bundle.npcs.find((item) => item.id === id)?.motivation
+        : bundle.quests.find((item) => item.id === id)?.summary;
+    if (!store.editable || current === undefined || current.includes(note.text))
+      return;
+    setTriagingNoteId(note.id);
+    setTriageError(null);
+    try {
+      const field = kind === 'npc' ? 'motivation' : 'summary';
+      const result = await store.updateItem(kind, id, {
+        [field]: [current, note.text].filter(Boolean).join('\n\n'),
+      });
+      if (!result.ok) throw new Error();
+    } catch {
+      setTriageError({
+        noteId: note.id,
+        message:
+          'Could not append the idea. Review the current record and retry.',
+      });
+    } finally {
+      setTriagingNoteId(null);
+    }
+  }
+
   const handleDelete = async (noteId: string) => {
     if (!store.editable) return;
     await store.removeItem('inbox-note', noteId);
@@ -234,10 +268,22 @@ export function InboxPane({ className }: InboxPaneProps) {
         <ul className={styles.noteList}>
           {filteredNotes.map((note) => {
             const unfiled = isUnfiled(note);
+            const target = note.triagedTo;
+            const existing =
+              target?.kind === 'npc'
+                ? bundle.npcs.find((n) => n.id === target.id)?.motivation
+                : target?.kind === 'quest'
+                  ? bundle.quests.find((q) => q.id === target.id)?.summary
+                  : undefined;
             const isBusy = triagingNoteId === note.id;
 
             return (
-              <li className={styles.noteCard} key={note.id}>
+              <li
+                id={`inbox-${note.id}`}
+                tabIndex={-1}
+                className={styles.noteCard}
+                key={note.id}
+              >
                 <div className={styles.noteHeader}>
                   <div className={styles.badges}>
                     {unfiled ? (
@@ -257,6 +303,49 @@ export function InboxPane({ className }: InboxPaneProps) {
                   <MentionText text={note.text} />
                 </div>
 
+                {target && (
+                  <EntityLink id={target.id} label="Open filed record" />
+                )}
+                {store.editable &&
+                  target &&
+                  existing !== undefined &&
+                  !existing.includes(note.text) && (
+                    <details>
+                      <summary>Review missing details</summary>
+                      <p>Current text</p>
+                      <p>{existing || 'Empty'}</p>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() =>
+                          void appendIdea(
+                            note,
+                            target.kind === 'npc' ? 'npc' : 'quest',
+                            target.id,
+                          )
+                        }
+                      >
+                        Append original idea
+                      </button>
+                    </details>
+                  )}
+                {store.editable &&
+                  note.sessionId &&
+                  bundle.quests.length > 0 && (
+                    <details>
+                      <summary>Update a quest with this outcome</summary>
+                      {bundle.quests.map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          disabled={isBusy || q.summary.includes(note.text)}
+                          onClick={() => void appendIdea(note, 'quest', q.id)}
+                        >
+                          Append to {q.title}
+                        </button>
+                      ))}
+                    </details>
+                  )}
                 <div className={styles.cardFooter}>
                   {store.editable ? (
                     <div className={styles.triageActions}>
@@ -304,7 +393,9 @@ export function InboxPane({ className }: InboxPaneProps) {
                         <span>Note</span>
                       </button>
                     </div>
-                  ) : <div />}
+                  ) : (
+                    <div />
+                  )}
 
                   {store.editable ? (
                     <button

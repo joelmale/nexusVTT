@@ -1,10 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { SearchReturn } from '../search/SearchReturn';
+import {
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 
+import { resolveEntity } from '@/demo/fixture-registry';
 import { CampaignSettingsModal } from '@/features/campaigns/CampaignSettingsModal';
 import { useCapabilityNotice } from '@/features/capability-notice';
 import { QuickCaptureModal } from '@/features/inbox/QuickCaptureModal';
 import { MoodPickerModal, MoodProvider } from '@/features/moods';
+import { usePlayerView } from '@/features/player-view';
 import { PlayerViewProvider } from '@/features/player-view/PlayerViewContext';
 import { RelationshipWebModal } from '@/features/relationship-web/RelationshipWebModal';
 import { CampaignSearchDialog } from '@/features/search/CampaignSearchDialog';
@@ -24,11 +33,47 @@ interface SectionRouteProps {
  * the current route, and renders loading / unavailable states. Children read
  * the bundle with `useSectionBundle()`.
  */
-export function SectionRoute({ title, children }: SectionRouteProps) {
+export function SectionRoute(props: SectionRouteProps) {
+  return (
+    <PlayerViewProvider>
+      <CampaignSection {...props} />
+    </PlayerViewProvider>
+  );
+}
+
+function CampaignSection({ title, children }: SectionRouteProps) {
+  const { isPlayerView } = usePlayerView();
   const { notifyCapability } = useCapabilityNotice();
   const navigate = useNavigate();
   const state = useBundleStore();
+  const { hash, key } = useLocation();
+  const [missingTarget, setMissingTarget] = useState(false);
+  const loaded = state.status === 'ready' && state.store.status !== 'loading';
+  useEffect(() => {
+    setMissingTarget(false);
+    if (!loaded || !/^#(secret|inbox|creature|objective)-/.test(hash)) return;
+    const target = document.getElementById(hash.slice(1));
+    if (!target) {
+      setMissingTarget(true);
+      return;
+    }
+    target.tabIndex = -1;
+    target.focus();
+    target.scrollIntoView?.({ block: 'center' });
+  }, [hash, key, loaded]);
+  const searchReturn = useContext(SearchReturn);
   const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    if (isPlayerView) {
+      if (searchReturn) searchReturn.current = null;
+      setSearchOpen(false);
+      setQuickCaptureOpen(false);
+      setSettingsOpen(false);
+      setRelationshipWebOpen(false);
+    } else if (loaded && searchReturn?.current?.key === key) {
+      setSearchOpen(true);
+    }
+  }, [key, loaded, isPlayerView, searchReturn]);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [moodPickerOpen, setMoodPickerOpen] = useState(false);
   const [relationshipWebOpen, setRelationshipWebOpen] = useState(false);
@@ -37,17 +82,24 @@ export function SectionRoute({ title, children }: SectionRouteProps) {
   // Ctrl/Cmd+K opens search, Ctrl/Cmd+Shift+N opens quick capture from anywhere in a campaign.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'n') {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === 'n'
+      ) {
         event.preventDefault();
-        setQuickCaptureOpen(true);
-      } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        if (!isPlayerView) setQuickCaptureOpen(true);
+      } else if (
+        (event.ctrlKey || event.metaKey) &&
+        event.key.toLowerCase() === 'k'
+      ) {
         event.preventDefault();
-        setSearchOpen(true);
+        if (!isPlayerView) setSearchOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [isPlayerView]);
 
   const context = useMemo(
     () =>
@@ -93,64 +145,63 @@ export function SectionRoute({ title, children }: SectionRouteProps) {
 
   const campaignName = context.bundle.catalog.campaign.name;
 
-  const handleNavigateToEntity = (kind: string, id: string) => {
+  const handleNavigateToEntity = (_kind: string, id: string) => {
     setRelationshipWebOpen(false);
-    const routeMap: Record<string, string> = {
-      npc: 'npcs',
-      faction: 'factions',
-      location: 'world',
-      quest: 'quests',
-      item: 'items',
-      encounter: 'encounters',
-    };
-    const section = routeMap[kind] ?? 'overview';
-    navigate(`${context.basePath}/${section}/${encodeURIComponent(id)}`);
+    const href = resolveEntity(context.bundle, id)?.href;
+    if (href) navigate(context.basePath + href);
+    else setMissingTarget(true);
   };
 
   return (
-    <PlayerViewProvider>
-      <MoodProvider
-        campaignId={context.bundle.catalog.campaign.id}
-        campaignMood={context.bundle.catalog.campaign.mood}
-        isEditable={context.store.editable}
+    <MoodProvider
+      campaignId={context.bundle.catalog.campaign.id}
+      campaignMood={context.bundle.catalog.campaign.mood}
+      isEditable={context.store.editable}
+    >
+      <StudioFrame
+        contextLabel={title ? `${campaignName} · ${title}` : campaignName}
+        onCapability={notifyCapability}
+        onQuickCapture={
+          isPlayerView ? undefined : () => setQuickCaptureOpen(true)
+        }
+        onRelationshipWeb={
+          isPlayerView ? undefined : () => setRelationshipWebOpen(true)
+        }
+        onSearch={isPlayerView ? undefined : () => setSearchOpen(true)}
+        onSettings={isPlayerView ? undefined : () => setSettingsOpen(true)}
+        onTheme={() => setMoodPickerOpen(true)}
       >
-        <StudioFrame
-          contextLabel={title ? `${campaignName} · ${title}` : campaignName}
-          onCapability={notifyCapability}
-          onQuickCapture={() => setQuickCaptureOpen(true)}
-          onRelationshipWeb={() => setRelationshipWebOpen(true)}
-          onSearch={() => setSearchOpen(true)}
-          onSettings={() => setSettingsOpen(true)}
-          onTheme={() => setMoodPickerOpen(true)}
-        >
-          <SectionContext.Provider value={context}>
-            {children}
-            <CampaignSearchDialog
-              onClose={() => setSearchOpen(false)}
-              open={searchOpen}
-            />
-            <QuickCaptureModal
-              isOpen={quickCaptureOpen}
-              onClose={() => setQuickCaptureOpen(false)}
-            />
-            <MoodPickerModal
-              isOpen={moodPickerOpen}
-              onClose={() => setMoodPickerOpen(false)}
-            />
-            <RelationshipWebModal
-              isOpen={relationshipWebOpen}
-              onClose={() => setRelationshipWebOpen(false)}
-              onNavigateToEntity={handleNavigateToEntity}
-            />
-            <CampaignSettingsModal
-              campaign={context.bundle.catalog.campaign}
-              isEditable={context.store.editable}
-              isOpen={settingsOpen}
-              onClose={() => setSettingsOpen(false)}
-            />
-          </SectionContext.Provider>
-        </StudioFrame>
-      </MoodProvider>
-    </PlayerViewProvider>
+        <SectionContext.Provider value={context}>
+          {missingTarget && (
+            <p role="status">This record is archived or unavailable.</p>
+          )}
+          {children}
+          <CampaignSearchDialog
+            onClose={() => setSearchOpen(false)}
+            open={searchOpen}
+          />
+          <QuickCaptureModal
+            isOpen={!isPlayerView && quickCaptureOpen}
+            onClose={() => setQuickCaptureOpen(false)}
+          />
+          <MoodPickerModal
+            isOpen={moodPickerOpen}
+            onClose={() => setMoodPickerOpen(false)}
+          />
+          <RelationshipWebModal
+            isOpen={relationshipWebOpen}
+            onClose={() => setRelationshipWebOpen(false)}
+            onNavigateToEntity={handleNavigateToEntity}
+          />
+          <CampaignSettingsModal
+            campaign={context.bundle.catalog.campaign}
+            isEditable={context.store.editable}
+            onRestored={context.store.reload}
+            isOpen={!isPlayerView && settingsOpen}
+            onClose={() => setSettingsOpen(false)}
+          />
+        </SectionContext.Provider>
+      </StudioFrame>
+    </MoodProvider>
   );
 }

@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type {
-  CampaignFixtureBundle,
-  InboxNote,
-} from '@/demo/fixture-registry';
+import type { CampaignFixtureBundle, InboxNote } from '@/demo/fixture-registry';
 import {
   computeInboxStats,
   countUnfiled,
@@ -127,7 +124,9 @@ describe('inboxModel', () => {
 
   describe('extractFirstLineTitle', () => {
     it('preserves leading digits and punctuation that are not Markdown list markers', () => {
-      expect(extractFirstLineTitle('123: The Lost Tower')).toBe('123: The Lost Tower');
+      expect(extractFirstLineTitle('123: The Lost Tower')).toBe(
+        '123: The Lost Tower',
+      );
       expect(extractFirstLineTitle('= A clue')).toBe('= A clue');
       expect(extractFirstLineTitle('> - A clue')).toBe('A clue');
     });
@@ -154,8 +153,8 @@ describe('inboxModel', () => {
       );
       expect(draft.name).toBe('Master Corvus');
       expect(draft.role).toBe('Contact');
-      expect(draft.notes).toContain('Master Corvus');
-      expect(draft.notes).toContain('brooding raven-keeper');
+      expect(draft.motivation).toContain('Master Corvus');
+      expect(draft.motivation).toContain('brooding raven-keeper');
     });
 
     it('converts text into a Quest draft', () => {
@@ -164,7 +163,7 @@ describe('inboxModel', () => {
       );
       expect(draft.title).toBe('Recover the stolen seal of House Marst');
       expect(draft.status).toBe('active');
-      expect(draft.description).toContain('Reward: 500gp');
+      expect(draft.summary).toContain('Reward: 500gp');
     });
 
     it('converts text into a Secret draft', () => {
@@ -212,7 +211,10 @@ describe('inboxModel', () => {
         describeTriageTarget({ kind: 'quest', id: 'quest-99' }, mockBundle),
       ).toBe('Quest: The Silent Tower');
       expect(
-        describeTriageTarget({ kind: 'quest', id: 'quest-missing' }, mockBundle),
+        describeTriageTarget(
+          { kind: 'quest', id: 'quest-missing' },
+          mockBundle,
+        ),
       ).toBe('Quest (quest-missing)');
     });
 
@@ -221,7 +223,10 @@ describe('inboxModel', () => {
         describeTriageTarget({ kind: 'secret', id: 'secret-1' }, mockBundle),
       ).toBe('Secret: The Duke poisoned his brother…');
       expect(
-        describeTriageTarget({ kind: 'secret', id: 'secret-missing' }, mockBundle),
+        describeTriageTarget(
+          { kind: 'secret', id: 'secret-missing' },
+          mockBundle,
+        ),
       ).toBe('Secret (secret-missing)');
     });
 
@@ -239,7 +244,10 @@ describe('inboxModel', () => {
         describeTriageTarget({ kind: 'session', id: 'sess-1' }, mockBundle),
       ).toBe('Session: Chapter 1: The Gathering Storm');
       expect(
-        describeTriageTarget({ kind: 'session', id: 'sess-missing' }, mockBundle),
+        describeTriageTarget(
+          { kind: 'session', id: 'sess-missing' },
+          mockBundle,
+        ),
       ).toBe('Session (sess-missing)');
     });
 

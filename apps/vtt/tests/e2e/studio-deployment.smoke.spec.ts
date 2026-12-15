@@ -57,7 +57,6 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
     const now = new Date().toISOString();
     const locationId = randomUUID();
     const encounterId = randomUUID();
-    const handoutId = randomUUID();
     async function create(kind: string, data: Record<string, unknown>) {
       const response = await context.request.post(
         `/api/campaigns/${campaignId}/prep/objects`,
@@ -110,15 +109,6 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
         ],
       }),
     );
-    await create(
-      'lore',
-      entry('lore', handoutId, 'Smoke manifest', {
-        title: 'Smoke manifest',
-        body: 'Two crates arrive at dawn.',
-        visibility: 'shared',
-        audience: 'all',
-      }),
-    );
     await create('campaign-map', {
       id: randomUUID(),
       campaignId,
@@ -148,7 +138,32 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
       createdAt: now,
       updatedAt: now,
     });
-    // Seed campaign content, then author and publish through the actual Studio UI.
+    // Take a private capture through explicit sharing, planning and live delivery.
+    await page.goto(`/codex-dm/campaigns/${campaignId}/notes`);
+    const quickCapture = page
+      .getByRole('button', { name: /Quick Capture/i })
+      .first();
+    await quickCapture.click();
+    const capture = page.getByRole('dialog', { name: /Quick Capture/i });
+    await capture
+      .locator('#quick-capture-text')
+      .fill('Smoke manifest\nTwo crates arrive at dawn.');
+    await capture.locator('#quick-capture-target').selectOption('note');
+    await capture.getByRole('button', { name: /^Capture/ }).click();
+    await expect(capture).toBeHidden();
+    const notes = await context.request.get(
+      `/api/campaigns/${campaignId}/prep/objects?kind=note`,
+    );
+    const { objects } = await notes.json();
+    expect(objects).toHaveLength(1);
+    const handoutId: string = objects[0].id;
+    await page.goto(`/codex-dm/campaigns/${campaignId}/notes/${handoutId}`);
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const audience = page.getByLabel('Share with players');
+    await expect(audience).toHaveValue('none');
+    await audience.selectOption('all');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(audience).toBeHidden();
     await page.goto(`/codex-dm/campaigns/${campaignId}/sessions`);
     await page
       .getByRole('button', { name: /Plan a session/i })
@@ -169,6 +184,7 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
     await page
       .getByRole('button', { name: 'Auto-Generate Beat Spine', exact: true })
       .click();
+    await page.getByRole('button', { name: 'Add missing beats' }).click();
     await page
       .getByRole('button', { name: 'Save & Open Run Sheet', exact: true })
       .click();
@@ -218,6 +234,34 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
       .click();
     await openPanel(page, 'Session Run Sheet');
     const panel = page.getByTestId('session-plan-panel');
+    await panel.getByText('Record outcome', { exact: true }).click();
+    await panel
+      .getByLabel('Private session outcome')
+      .fill('Mira fled with the ledger');
+    await panel.getByRole('button', { name: 'Save to Studio Inbox' }).click();
+    await expect(panel).toContainText('Saved privately to Studio Inbox.');
+    await expect(playerPage.getByText('Mira fled with the ledger')).toHaveCount(
+      0,
+    );
+    const outcomes = await context.request.get(
+      '/api/campaigns/' + campaignId + '/prep/objects?kind=inbox-note',
+    );
+    expect((await outcomes.json()).objects).toHaveLength(2);
+    const prep = await context.newPage();
+    await prep.goto(`/codex-dm/campaigns/${campaignId}/sessions`);
+    await prep
+      .getByRole('button', { name: /Plan a session/i })
+      .first()
+      .click();
+    await prep.getByRole('button', { name: /DM Prep & Readiness/ }).click();
+    const recap = prep.getByRole('button', { name: 'Add to private recap' });
+    await recap.click();
+    await expect(recap).toBeDisabled();
+    await expect(prep.locator('#dm-notes')).toHaveValue(
+      /Mira fled with the ledger/,
+    );
+    await expect(prep.locator('#player-facing')).not.toHaveValue(/Mira fled/);
+    await prep.close();
     async function expand(type: string) {
       const index = result.plan.steps.findIndex((step) => step.type === type);
       await panel
@@ -275,15 +319,15 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
     await expect(encounterPanel).toContainText('Goblin #2');
     await expect(encounterPanel).not.toContainText('Astarion');
     await encounterPanel.getByRole('button', { name: /Next Turn/ }).click();
-    await expect(
-      encounterPanel.getByTestId('encounter-turn'),
-    ).toHaveText('2');
+    await expect(encounterPanel.getByTestId('encounter-turn')).toHaveText('2');
 
     // Durability Gate (CS-82): SIGKILL the backend replica after combat & deployment commit
     await killSmokeService('backend');
     await startSmokeService('backend');
     await playerPage.reload();
-    await expect(playerPage.locator('[data-token-name^="Goblin"]')).toHaveCount(2);
+    await expect(playerPage.locator('[data-token-name^="Goblin"]')).toHaveCount(
+      2,
+    );
 
     expect(diagnostics.pageErrors).toEqual([]);
   } finally {

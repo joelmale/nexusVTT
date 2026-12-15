@@ -1,12 +1,12 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import type { Draft } from './draftUtils';
 import styles from './ConflictDialog.module.css';
 
-const MAX_VALUE_LENGTH = 240;
-
 function fieldLabel(key: string): string {
-  const spaced = key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ');
+  const spaced = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[-_]/g, ' ');
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
@@ -18,18 +18,17 @@ function display(value: unknown): string {
       : typeof value === 'number' || typeof value === 'boolean'
         ? String(value)
         : JSON.stringify(value);
-  return text.length > MAX_VALUE_LENGTH
-    ? `${text.slice(0, MAX_VALUE_LENGTH)}…`
-    : text;
+  return text;
 }
 
 interface ConflictDialogProps {
+  recovering?: boolean;
   /** The fields this user tried to save. */
   mine: Draft;
   /** The entity as it is saved now, after the refetch. */
   latest: Draft;
   onReload: () => void;
-  onKeepMine: () => void;
+  onKeepMine: (patch: Draft) => void;
 }
 
 /**
@@ -38,6 +37,7 @@ interface ConflictDialogProps {
  * saved version so they can choose which to keep.
  */
 export function ConflictDialog({
+  recovering = false,
   mine,
   latest,
   onReload,
@@ -50,6 +50,7 @@ export function ConflictDialog({
     firstButton.current?.focus();
   }, []);
 
+  const [useSaved, setUseSaved] = useState<string[]>([]);
   const keys = Object.keys(mine);
 
   return (
@@ -62,12 +63,15 @@ export function ConflictDialog({
         role="alertdialog"
       >
         <h3 className={styles.title} id={titleId}>
-          This entry changed elsewhere
+          {recovering
+            ? 'Review your unsaved draft'
+            : 'This entry changed elsewhere'}
         </h3>
         <p className={styles.body} id={`${titleId}-body`}>
-          Someone saved this entry after you opened it, so your edits were not
-          saved. Keep your version to overwrite theirs, or reload theirs and
-          drop your edits.
+          {recovering
+            ? 'An earlier edit in this tab was not saved.'
+            : 'Someone saved this entry after you opened it, so your edits were not saved.'}{' '}
+          Choose which fields to keep or reload all saved values.
         </p>
         {keys.length > 0 ? (
           <table className={styles.compare}>
@@ -76,6 +80,7 @@ export function ConflictDialog({
                 <th scope="col">Field</th>
                 <th scope="col">Saved now</th>
                 <th scope="col">Yours</th>
+                <th scope="col">Keep saved</th>
               </tr>
             </thead>
             <tbody>
@@ -84,6 +89,20 @@ export function ConflictDialog({
                   <th scope="row">{fieldLabel(key)}</th>
                   <td>{display(latest[key])}</td>
                   <td>{display(mine[key])}</td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={'Keep saved ' + fieldLabel(key)}
+                      checked={useSaved.includes(key)}
+                      onChange={(event) =>
+                        setUseSaved(
+                          event.target.checked
+                            ? [...useSaved, key]
+                            : useSaved.filter((k) => k !== key),
+                        )
+                      }
+                    />
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -93,8 +112,20 @@ export function ConflictDialog({
           <button onClick={onReload} ref={firstButton} type="button">
             Reload latest
           </button>
-          <button className={styles.primary} onClick={onKeepMine} type="button">
-            Keep my changes
+          <button
+            className={styles.primary}
+            onClick={() =>
+              onKeepMine(
+                Object.fromEntries(
+                  Object.entries(mine).filter(
+                    ([key]) => !useSaved.includes(key),
+                  ),
+                ),
+              )
+            }
+            type="button"
+          >
+            {useSaved.length ? 'Apply selection' : 'Keep my changes'}
           </button>
         </div>
       </div>

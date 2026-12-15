@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  triageToNpcDraft,
+  triageToQuestDraft,
+} from '../features/inbox/inboxModel';
 import { getFixtureBundle } from '../demo/fixture-registry/registry';
 import type { CampaignSummary } from './campaign-api';
 import {
@@ -327,6 +331,18 @@ describe('load + mapping round-trip', () => {
     expect(bundle.encounters).toEqual([]);
   });
 
+  it('retains multiline ideas and references after filing and reopening', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+    const source = await store.addItem('npc', { name: 'Serin' });
+    const text = 'Mira\nOwes @[Serin](ref:' + source.id + ') a favor';
+    const npc = await store.addItem('npc', triageToNpcDraft(text));
+    const quest = await store.addItem('quest', triageToQuestDraft(text));
+    const loaded = await createServerBundleStore(CAMPAIGN).load();
+    expect(loaded.npcs.find((n) => n.id === npc.id)?.motivation).toBe(text);
+    expect(loaded.quests.find((q) => q.id === quest.id)?.summary).toBe(text);
+  });
+
   it('round-trips an npc', async () => {
     const store = createServerBundleStore(CAMPAIGN);
     await store.load();
@@ -472,11 +488,15 @@ describe('load + mapping round-trip', () => {
       audience: 'all',
     });
     expect(server.objects.get(added.id!)!.data.visibility).toBe('players');
+    expect(store.getBundle().handouts).toMatchObject([
+      { id: added.id, body: 'Dear party', title: 'Letter' },
+    ]);
     expect(
       (await store.updateItem('note', added.id!, { audience: ['pc-1'] })).ok,
     ).toBe(true);
     let bundle = await createServerBundleStore(CAMPAIGN).load();
     expect(bundle.notes[0].audience).toEqual(['pc-1']);
+    expect(bundle.handouts).toHaveLength(0);
     expect(server.objects.get(added.id!)!.data.visibility).toBe('players');
     await store.updateItem('note', added.id!, { audience: 'none' });
     bundle = await createServerBundleStore(CAMPAIGN).load();
@@ -2187,12 +2207,12 @@ describe('seedFromFixture', () => {
       true,
     );
     expect(seeded.items[0].questIds).toHaveLength(1);
-    expect(seeded.quests.some((q) => q.id === seeded.items[0].questIds[0])).toBe(
-      true,
-    );
-    expect(seeded.sessions.some((s) => s.id === seeded.items[0].sessionId)).toBe(
-      true,
-    );
+    expect(
+      seeded.quests.some((q) => q.id === seeded.items[0].questIds[0]),
+    ).toBe(true);
+    expect(
+      seeded.sessions.some((s) => s.id === seeded.items[0].sessionId),
+    ).toBe(true);
 
     expect(seeded.inboxNotes).toHaveLength(1);
     expect(seeded.inboxNotes[0].text).toBe(

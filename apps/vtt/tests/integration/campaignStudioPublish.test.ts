@@ -1,6 +1,6 @@
 import { randomUUID } from 'crypto';
 import { Pool } from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { CampaignPrepAuthoringService } from '../../server/campaign-prep/CampaignPrepAuthoringService.js';
 import { CampaignPrepDependencyResolver } from '../../server/campaign-prep/CampaignPrepDependencyResolver.js';
@@ -415,6 +415,7 @@ describeIntegration('Campaign Studio Publish Integration Smoke Test', () => {
           title: 'Share Cargo Manifest',
           track: 'main' as const,
           type: 'share-handout' as const,
+          publicText: 'A crate arrived.',
           visibility: 'players' as const,
         },
       ],
@@ -560,6 +561,55 @@ describeIntegration('Campaign Studio Publish Integration Smoke Test', () => {
     expect(restarted.activation.id).not.toBe(activated.activation.id);
     expect(restarted.activation.currentStepIndex).toBe(0);
     expect(restarted.activation.stepStates).toEqual({});
+
+    const prep = dbService.campaignPrep;
+    const outcome = {
+      requestId: randomUUID(),
+      text: 'Mira fled',
+      activationId: restarted.activation.id,
+    };
+    const saves = await Promise.all([
+      prep.recordStudioOutcome(campaign.id, user.id, outcome),
+      prep.recordStudioOutcome(campaign.id, user.id, outcome),
+    ]);
+    expect(saves[0]).toEqual(saves[1]);
+    await expect(
+      prep.recordStudioOutcome(campaign.id, user.id, {
+        ...outcome,
+        text: 'Changed',
+      }),
+    ).rejects.toMatchObject({ code: 'conflict' });
+    const notes = await prep.listObjects(campaign.id, { kind: 'inbox-note' });
+    expect(notes).toHaveLength(1);
+    expect((await prep.getRevision(notes[0].id, 1))?.data).toMatchObject({
+      visibility: 'dm-only',
+      content: { value: { nexusStudio: { fields: { text: outcome.text } } } },
+    });
+    vi.stubEnv('SESSION_SECRET', randomUUID());
+    try {
+      const signed = await prep.exportStudio(campaign.id, user.id);
+      const restored = await prep.restoreStudio(signed, user.id);
+      expect(restored.id).not.toBe(campaign.id);
+      expect(await prep.restoreStudio(signed, user.id)).toEqual({
+        ...restored,
+        reused: true,
+      });
+      const restoredPlans = await prep.listObjects(restored.id, {
+        kind: 'session-plan',
+      });
+      expect(restoredPlans).toHaveLength(1);
+      expect(restoredPlans[0].currentRevision).toBe(3);
+      expect(
+        (await prep.getRevision(restoredPlans[0].id, 2))?.data,
+      ).toMatchObject({ campaignId: restored.id, status: 'ready' });
+      expect(await prep.getActiveSessionPlanActivation(restored.id)).toBeNull();
+      const again = await prep.exportStudio(restored.id, user.id);
+      expect(again.snapshot.revisions).toHaveLength(
+        signed.snapshot.revisions.length,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('10 & 11: validates that a missing dependency produces the expected validation issue deterministically', async () => {

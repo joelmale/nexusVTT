@@ -136,11 +136,14 @@ async function inspectImageLabel(image, label) {
   }
 }
 
-async function verifyPrebuiltImages(environment = process.env) {
+export async function verifyPrebuiltImages(
+  environment = process.env,
+  inspect = inspectImageLabel,
+) {
   const images = validatePrebuiltConfiguration(environment);
   const carried = parseCarriedImages(environment);
   for (const { name, image } of images) {
-    const revision = await inspectImageLabel(
+    const revision = await inspect(
       image,
       'org.opencontainers.image.revision',
     );
@@ -154,7 +157,7 @@ async function verifyPrebuiltImages(environment = process.env) {
 
   if (images.length > 0) {
     const frontend = images.find(({ name }) => name === 'frontend');
-    const deltaSync = await inspectImageLabel(
+    const deltaSync = await inspect(
       frontend.image,
       'org.nexusvtt.frontend.delta-sync',
     );

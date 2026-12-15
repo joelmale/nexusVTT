@@ -93,13 +93,20 @@ describe('entity index', () => {
     const bundle = {
       ...ashes,
       notes: [
-        { ...note, body: `Remember @[${target.name}](ref:${target.id}) and @[Gone](ref:missing-id).` },
+        {
+          ...note,
+          body: `Remember @[${target.name}](ref:${target.id}) and @[Gone](ref:missing-id).`,
+        },
         ...ashes.notes.slice(1),
       ],
     };
-    expect(getBacklinks(bundle, target.id).map((ref) => ref.id)).toContain(note.id);
+    expect(getBacklinks(bundle, target.id).map((ref) => ref.id)).toContain(
+      note.id,
+    );
     // A mention of something that no longer exists links nowhere.
-    expect(getBacklinks(bundle, 'missing-id').map((ref) => ref.id)).toEqual([note.id]);
+    expect(getBacklinks(bundle, 'missing-id').map((ref) => ref.id)).toEqual([
+      note.id,
+    ]);
     // The original bundle is untouched.
     expect(getBacklinks(ashes, 'missing-id')).toEqual([]);
   });
@@ -174,28 +181,30 @@ describe('entity index', () => {
     expect(resolveEntity(bundle, 'secret-harbor-cipher')).toEqual({
       id: 'secret-harbor-cipher',
       kind: 'secret',
-      label: `${longSecretText} @[${targetNpc.name}](ref:${targetNpc.id})`.slice(
-        0,
-        60,
-      ),
-      href: '/notes?tab=secrets',
+      label:
+        `${longSecretText} @[${targetNpc.name}](ref:${targetNpc.id})`.slice(
+          0,
+          60,
+        ),
+      href: '/notes?tab=secrets#secret-secret-harbor-cipher',
     });
 
     expect(resolveEntity(bundle, 'inbox-dockside-rumor')).toEqual({
       id: 'inbox-dockside-rumor',
       kind: 'note',
-      label: `Check dockside rumor about @[${targetNpc.name}](ref:${targetNpc.id})`.slice(
-        0,
-        60,
-      ),
-      href: '/notes?tab=inbox',
+      label:
+        `Check dockside rumor about @[${targetNpc.name}](ref:${targetNpc.id})`.slice(
+          0,
+          60,
+        ),
+      href: '/notes?tab=inbox#inbox-inbox-dockside-rumor',
     });
 
     expect(resolveEntity(bundle, 'monster-ash-horror')).toEqual({
       id: 'monster-ash-horror',
       kind: 'encounter',
       label: 'Ash-Stained Horror',
-      href: '/encounters?tab=bestiary',
+      href: '/encounters?tab=bestiary#creature-monster-ash-horror',
     });
 
     expect(resolveEntity(bundle, 'item-lighthouse-key')).toEqual({

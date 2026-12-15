@@ -2,7 +2,10 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getFixtureBundle, type CampaignFixtureBundle } from '@/demo/fixture-registry';
+import {
+  getFixtureBundle,
+  type CampaignFixtureBundle,
+} from '@/demo/fixture-registry';
 import type { BundleStore } from '@/features/section-shell/bundleStore';
 import { renderInSection } from '@/features/section-shell/testUtils';
 
@@ -53,6 +56,23 @@ describe('InboxPane', () => {
       reorderNotes: vi.fn().mockResolvedValue({ ok: true }),
       getBacklinks: vi.fn().mockResolvedValue([]),
     };
+  });
+
+  it('appends the original idea to an existing quest only after review', async () => {
+    const { user } = renderInSection(<InboxPane />, { store: mockStore });
+    expect(mockStore.updateItem).not.toHaveBeenCalled();
+    await user.click(screen.getByText('Review missing details'));
+    await user.click(
+      screen.getByRole('button', { name: 'Append original idea' }),
+    );
+    expect(mockStore.updateItem).toHaveBeenCalledWith('quest', 'quest-ink', {
+      summary: [
+        mockBundle.quests.at(-1)?.summary,
+        mockBundle.inboxNotes?.[1].text,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    });
   });
 
   it('renders stats bar with unfiled, triaged, and total counts', () => {
@@ -201,7 +221,9 @@ describe('InboxPane', () => {
         'note',
         expect.objectContaining({
           audience: 'none',
-          title: expect.stringContaining('Investigate the abandoned apothecary'),
+          title: expect.stringContaining(
+            'Investigate the abandoned apothecary',
+          ),
         }),
       );
       expect(mockStore.updateItem).toHaveBeenCalledWith(
@@ -221,7 +243,9 @@ describe('InboxPane', () => {
       store: mockStore,
     });
 
-    const deleteButtons = screen.getAllByRole('button', { name: /Delete note/i });
+    const deleteButtons = screen.getAllByRole('button', {
+      name: /Delete note/i,
+    });
     await user.click(deleteButtons[0]);
 
     await waitFor(() => {

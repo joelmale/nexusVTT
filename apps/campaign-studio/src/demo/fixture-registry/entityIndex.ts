@@ -101,7 +101,18 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
     });
   }
   for (const c of bundle.clues) {
-    add({ id: c.id, kind: 'clue', label: c.title, href: noteHref(c.id) });
+    add({
+      id: c.id,
+      kind: 'clue',
+      label: c.title,
+      href:
+        '/notes?tab=secrets#secret-' +
+        encodeURIComponent(
+          bundle.secrets?.find(
+            (s) => s.id === c.id || s.id === 'secret-' + c.id,
+          )?.id ?? c.id,
+        ),
+    });
   }
   for (const h of bundle.handouts) {
     add({ id: h.id, kind: 'handout', label: h.title, href: noteHref(h.id) });
@@ -122,7 +133,7 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
       id: secret.id,
       kind: 'secret',
       label: secret.text.slice(0, 60) || 'Secret',
-      href: '/notes?tab=secrets',
+      href: '/notes?tab=secrets#secret-' + encodeURIComponent(secret.id),
     });
   }
   for (const inboxNote of bundle.inboxNotes ?? []) {
@@ -130,7 +141,7 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
       id: inboxNote.id,
       kind: 'note',
       label: inboxNote.text.slice(0, 60) || 'Inbox note',
-      href: '/notes?tab=inbox',
+      href: '/notes?tab=inbox#inbox-' + encodeURIComponent(inboxNote.id),
     });
   }
   for (const monster of bundle.homebrewMonsters ?? []) {
@@ -138,19 +149,21 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
       id: monster.id,
       kind: 'encounter',
       label: monster.name,
-      href: '/encounters?tab=bestiary',
+      href:
+        '/encounters?tab=bestiary#creature-' + encodeURIComponent(monster.id),
     });
   }
 
-  const backlinks = new Map<string, EntityRef[]>();
+  const sourcesByTarget = new Map<string, Set<EntityRef>>();
   const link = (sourceId: string, targets: readonly (string | undefined)[]) => {
     const source = byId.get(sourceId);
     if (!source) return;
     for (const target of targets) {
       if (!target || target === sourceId) continue;
-      const list = backlinks.get(target) ?? [];
-      if (!list.some((ref) => ref.id === source.id)) list.push(source);
-      backlinks.set(target, list);
+      // byId provides one canonical reference per source, including repeated mentions.
+      const sources = sourcesByTarget.get(target) ?? new Set<EntityRef>();
+      sources.add(source);
+      sourcesByTarget.set(target, sources);
     }
   };
 
@@ -246,6 +259,9 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
     link(sourceId, texts.flatMap(mentionIds));
   }
 
+  const backlinks = new Map<string, EntityRef[]>();
+  for (const [target, sources] of sourcesByTarget)
+    backlinks.set(target, [...sources]);
   return { byId, backlinks };
 }
 

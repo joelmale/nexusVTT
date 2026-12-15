@@ -198,6 +198,7 @@ export interface CampaignSecret {
 
 /** Quick-capture inbox note waiting to be triaged to a session/quest/npc/etc. */
 export interface InboxNote {
+  sessionId?: string;
   id: FixtureId;
   campaignId: FixtureId;
   text: string;

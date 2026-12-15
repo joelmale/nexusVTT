@@ -34,6 +34,22 @@ async function startApp(
   const broadcastToRoom = vi.fn();
   const resolveHandoutUrl = vi.fn().mockResolvedValue(undefined);
   const db = {
+    campaignPrep: {
+      getActiveSessionPlanActivation: vi.fn().mockResolvedValue({
+        plan: {
+          steps: [
+            {
+              type: 'share-handout',
+              id: '22222222-2222-4222-8222-222222222222',
+              title: 'Harbor Map',
+              visibility: 'players',
+              publicText: 'Map',
+              assetRef: { assetId: 'harbor-map' },
+            },
+          ],
+        },
+      }),
+    },
     getCampaignById: vi.fn().mockResolvedValue({
       id: '11111111-1111-4111-8111-111111111111',
       dmId: options.dmId ?? 'test-user-1',

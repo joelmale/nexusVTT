@@ -27,6 +27,7 @@ const sidebars: SidebarsConfig = {
         'integrations/character-creation-remaining-tranches',
         'integrations/campaign-studio-sidecar-plan',
         'integrations/campaign-studio-completeness-audit',
+        'reviews/campaign-studio/implementation-plan',
         'integrations/source-of-truth-audit',
         'integrations/NEXUSCODEX_INTEGRATION',
         {

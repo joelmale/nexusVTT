@@ -282,6 +282,61 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  studio-journeys:
+    name: 'Studio: capture through live deployment'
+    needs: changes
+    if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.gateway == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: studio_test
+          POSTGRES_PASSWORD: local-studio-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d studio_test"
+          --health-interval 3s --health-timeout 5s --health-retries 20
+    defaults:
+      run:
+        working-directory: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.changes.outputs.source_sha }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build:contracts
+      - name: Validate publication, backup and outcome transactions
+        run: npm run test:integration --workspace nexus-vtt -- campaignStudioPublish
+        env:
+          DATABASE_URL: postgresql://postgres:local-studio-test@127.0.0.1:5432/studio_test
+      - name: Exercise demo and signed-in Studio journeys
+        run: |
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$GITHUB_WORKSPACE/studio-demo.json"
+          npm run test:studio --workspace nexus-vtt -- --workers=2 --retries=0 --reporter=list,json
+          node scripts/ci/verify-studio-report.mjs studio-demo.json demo
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$GITHUB_WORKSPACE/studio-live.json"
+          npm run test:e2e --workspace nexus-vtt -- studio-authoring studio-deployment --retries=0 --reporter=list,json
+          node scripts/ci/verify-studio-report.mjs studio-live.json live
+      - name: Keep Studio test evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studio-${{ needs.changes.outputs.source_sha }}
+          path: |
+            studio-*.json
+            apps/vtt/test-results/studio/
+            apps/vtt/test-results/e2e/
+          retention-days: 14
+          if-no-files-found: error
+
   vtt-ui:
     name: 'VTT: UI layout tests'
     if: github.event_name == 'workflow_dispatch' || needs.changes.outputs.vtt == 'true'
@@ -565,6 +620,7 @@ jobs:
       - vtt-static
       - vtt-unit
       - vtt-ui
+      - studio-journeys
       - asset-service
       - gateway-contracts
       - control-api
@@ -592,6 +648,7 @@ jobs:
           CONTRACTS_RESULT: ${{ needs.repository-contracts.result }}
           VTT_STATIC_RESULT: ${{ needs.vtt-static.result }}
           VTT_UNIT_RESULT: ${{ needs.vtt-unit.result }}
+          STUDIO_RESULT: ${{ needs.studio-journeys.result }}
           VTT_UI_RESULT: ${{ needs.vtt-ui.result }}
           ASSET_RESULT: ${{ needs.asset-service.result }}
           GATEWAY_RESULT: ${{ needs.gateway-contracts.result }}
@@ -626,6 +683,7 @@ jobs:
 
           require_result vtt-static "$VTT_AFFECTED" "$VTT_STATIC_RESULT"
           require_result vtt-unit "$VTT_AFFECTED" "$VTT_UNIT_RESULT"
+          require_result studio-journeys "$GATEWAY_AFFECTED" "$STUDIO_RESULT"
           require_result vtt-ui "$VTT_AFFECTED" "$VTT_UI_RESULT"
           require_result vtt-coverage "$VTT_AFFECTED" "$VTT_COVERAGE_RESULT"
           require_result asset-service "$ASSETS_AFFECTED" "$ASSET_RESULT"

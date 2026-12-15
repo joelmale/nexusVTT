@@ -1,3 +1,4 @@
+import { usePlayerView } from '@/features/player-view';
 import BookOpen from 'lucide-react/dist/esm/icons/book-open';
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days';
 import CheckSquare from 'lucide-react/dist/esm/icons/check-square';
@@ -57,6 +58,7 @@ export function StudioCampaignRail({
   onTheme,
   onSettings,
 }: StudioCampaignRailProps) {
+  const { isPlayerView } = usePlayerView();
   const location = useLocation();
   const navigate = useNavigate();
   const { activeCampaign, isDemoCampaign } = useCampaignContext();
@@ -93,7 +95,9 @@ export function StudioCampaignRail({
     <aside className={styles.rail} aria-label="Campaign navigation">
       <div className={styles.brandRow}>
         <button
-          aria-label={campaignBase ? 'Return to campaign overview' : 'Return to campaigns'}
+          aria-label={
+            campaignBase ? 'Return to campaign overview' : 'Return to campaigns'
+          }
           className={styles.brand}
           onClick={handleBrandClick}
           type="button"
@@ -188,18 +192,20 @@ export function StudioCampaignRail({
             <span>Change theme</span>
           </button>
         ) : null}
-        <button
-          aria-label="Campaign settings"
-          className={styles.settings}
-          onClick={() => {
-            if (onSettings) onSettings();
-            else onCapability('campaign.settings.open');
-          }}
-          type="button"
-        >
-          <Settings size={18} />
-          <span>Settings</span>
-        </button>
+        {!isPlayerView && (
+          <button
+            aria-label="Campaign settings"
+            className={styles.settings}
+            onClick={() => {
+              if (onSettings) onSettings();
+              else onCapability('campaign.settings.open');
+            }}
+            type="button"
+          >
+            <Settings size={18} />
+            <span>Settings</span>
+          </button>
+        )}
       </div>
     </aside>
   );

@@ -1,3 +1,4 @@
+import { getFixtureBundle } from '@/demo/fixture-registry';
 import { describe, expect, it } from 'vitest';
 
 import type {
@@ -16,6 +17,17 @@ import {
 } from './sessionSpineGenerator';
 
 describe('sessionSpineGenerator', () => {
+  it('keeps a private clue out of public handouts', () => {
+    const clue = getFixtureBundle('ashes-of-veyra')!.clues[0];
+    const { plan } = generateSessionSpine({ sessionNumber: 1, clues: [clue] });
+    expect(plan.steps.find((step) => step.objectId === clue.id)).toMatchObject({
+      kind: 'choice',
+      visibility: 'dm-only',
+    });
+    expect(plan.steps.some((step) => step.kind === 'handout')).toBe(false);
+    expect(plan.playerFacingSummary).not.toContain(clue.meaning);
+  });
+
   it('generates a clean default session spine with baseline beats and timing', () => {
     const spine = generateSessionSpine({
       sessionNumber: 3,

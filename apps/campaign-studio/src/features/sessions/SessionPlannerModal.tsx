@@ -247,6 +247,9 @@ export function SessionPlannerModal({
   );
 
   // Auto-generate initial spine if no pre-existing plan steps
+  const availableHandouts = bundle.handouts.filter(
+    (h) => h.visibility === 'shared' && (!h.audience || h.audience === 'all'),
+  );
   useEffect(() => {
     if (steps.length === 0 && isOpen) {
       const prevSession = bundle.sessions.find(
@@ -267,7 +270,7 @@ export function SessionPlannerModal({
         ),
         npcs: bundle.npcs.filter((n) => selectedNpcIds.has(n.id)),
         factions: bundle.factions.filter((f) => selectedFactionIds.has(f.id)),
-        handouts: bundle.handouts.filter((h) => selectedHandoutIds.has(h.id)),
+        handouts: availableHandouts.filter((h) => selectedHandoutIds.has(h.id)),
         clues: bundle.clues.filter((c) => selectedClueIds.has(c.id)),
       });
 
@@ -296,6 +299,51 @@ export function SessionPlannerModal({
     }
   }, [isOpen]);
 
+  const [proposal, setProposalState] =
+    useState<ReturnType<typeof generateSessionSpine>>();
+  const [undo, setUndo] = useState<{
+    steps: SessionPlanStep[];
+    readiness: ReadinessItem[];
+    playerFacingSummary: string;
+  }>();
+  const applyProposal = (replace: boolean) => {
+    if (!proposal) return;
+    setUndo({ steps, readiness, playerFacingSummary });
+    const { plan } = proposal;
+    if (replace) {
+      setSteps(plan.steps);
+      setReadiness(plan.readiness);
+      setPlayerFacingSummary(proposal.playerFacingSummary);
+    } else {
+      const additions = plan.steps.filter(
+        (candidate) =>
+          !steps.some(
+            (old) =>
+              old.kind === candidate.kind &&
+              old.objectId === candidate.objectId,
+          ),
+      );
+      const insertion = steps.findIndex((step) => step.kind === 'closing');
+      const next = [...steps];
+      next.splice(insertion < 0 ? steps.length : insertion, 0, ...additions);
+      setSteps(next.map((step, index) => ({ ...step, order: index + 1 })));
+      setReadiness([
+        ...readiness,
+        ...plan.readiness.filter(
+          (item) => !readiness.some((old) => old.label === item.label),
+        ),
+      ]);
+    }
+    setProposalState(undefined);
+  };
+  const previous = bundle.sessions.find(
+    (item) => item.number === sessionNumber - 1,
+  );
+  const outcomes = (bundle.inboxNotes ?? []).filter(
+    (note) =>
+      note.sessionId &&
+      (note.sessionId === previous?.id || note.sessionId === previous?.planId),
+  );
   const handleRegenerateSpine = () => {
     const prevSession = bundle.sessions.find(
       (s) => s.number === sessionNumber - 1,
@@ -318,19 +366,11 @@ export function SessionPlannerModal({
       ),
       npcs: bundle.npcs.filter((n) => selectedNpcIds.has(n.id)),
       factions: bundle.factions.filter((f) => selectedFactionIds.has(f.id)),
-      handouts: bundle.handouts.filter((h) => selectedHandoutIds.has(h.id)),
+      handouts: availableHandouts.filter((h) => selectedHandoutIds.has(h.id)),
       clues: bundle.clues.filter((c) => selectedClueIds.has(c.id)),
     });
 
-    setSteps(generated.plan.steps);
-    setReadiness(generated.plan.readiness);
-    if (!title || title.startsWith('Session ')) {
-      setTitle(generated.suggestedTitle);
-    }
-    if (!summary) {
-      setSummary(generated.suggestedSummary);
-    }
-    setPlayerFacingSummary(generated.playerFacingSummary);
+    setProposalState(generated);
   };
 
   const totalStepMinutes = useMemo(() => {
@@ -966,14 +1006,18 @@ export function SessionPlannerModal({
               )}
 
               {/* Handouts */}
-              {bundle.handouts.length > 0 && (
+              <p>
+                To add a player handout, write a note and set Share with players
+                to All players.
+              </p>
+              {availableHandouts.length > 0 && (
                 <div className={styles.hubCategory}>
                   <div className={styles.categoryTitle}>
                     <FileText size={16} color="#059669" />
                     Handouts & Documents
                   </div>
                   <div className={styles.chipGrid}>
-                    {bundle.handouts.map((h) => {
+                    {availableHandouts.map((h) => {
                       const active = selectedHandoutIds.has(h.id);
                       return (
                         <button
@@ -1050,6 +1094,75 @@ export function SessionPlannerModal({
                 </button>
               </div>
 
+              {proposal && (
+                <section aria-label="Proposed run sheet">
+                  <h3>Review generated beats</h3>
+                  <p>
+                    Add missing beats keeps your edits. Replace also resets
+                    readiness and the player summary.
+                  </p>
+                  <ol>
+                    {proposal.plan.steps.map((next) => (
+                      <li key={next.id}>
+                        {next.title} ·{' '}
+                        {steps.some(
+                          (old) =>
+                            old.kind === next.kind &&
+                            old.objectId === next.objectId,
+                        )
+                          ? 'Keep existing'
+                          : 'Add'}
+                      </li>
+                    ))}
+                  </ol>
+                  {[
+                    ...bundle.encounters.filter((e) =>
+                      selectedEncounterIds.has(e.id),
+                    ),
+                    ...bundle.handouts.filter((h) =>
+                      selectedHandoutIds.has(h.id),
+                    ),
+                    ...bundle.clues.filter((c) => selectedClueIds.has(c.id)),
+                  ]
+                    .filter(
+                      (item) =>
+                        !proposal.plan.steps.some(
+                          (s) => s.objectId === item.id,
+                        ),
+                    )
+                    .map((item) => (
+                      <p key={item.id}>
+                        {item.title} — remains linked only. The generator
+                        schedules up to two encounters and one handout or clue.
+                      </p>
+                    ))}
+                  <button type="button" onClick={() => applyProposal(false)}>
+                    Add missing beats
+                  </button>
+                  <button type="button" onClick={() => applyProposal(true)}>
+                    Replace run sheet
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProposalState(undefined)}
+                  >
+                    Cancel proposal
+                  </button>
+                </section>
+              )}
+              {undo && !proposal && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSteps(undo.steps);
+                    setReadiness(undo.readiness);
+                    setPlayerFacingSummary(undo.playerFacingSummary);
+                    setUndo(undefined);
+                  }}
+                >
+                  Undo generation
+                </button>
+              )}
               <div className={styles.stepList}>
                 {steps.map((step, idx) => (
                   <div
@@ -1254,6 +1367,22 @@ export function SessionPlannerModal({
                 <label className={styles.fieldLabel} htmlFor="dm-notes">
                   Private DM Prep Notes
                 </label>
+                {outcomes.map((note) => (
+                  <div key={note.id}>
+                    <p>Previous session · {note.text}</p>
+                    <button
+                      type="button"
+                      disabled={dmNotes.includes(note.text)}
+                      onClick={() =>
+                        setDmNotes(
+                          [dmNotes, note.text].filter(Boolean).join('\n'),
+                        )
+                      }
+                    >
+                      Add to private recap
+                    </button>
+                  </div>
+                ))}
                 <textarea
                   id="dm-notes"
                   className={styles.fieldTextarea}

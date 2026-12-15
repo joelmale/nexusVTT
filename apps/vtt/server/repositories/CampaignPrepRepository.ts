@@ -5,6 +5,13 @@ import {
   type CampaignObjectRef,
   type SessionPlan,
 } from '@nexus/game-contracts';
+import { randomUUID } from 'node:crypto';
+import {
+  BackupError,
+  prepareCopy,
+  signBackup,
+  verifyBackup,
+} from '../campaign-prep/studioBackup.js';
 import type { PoolClient } from 'pg';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -1069,6 +1076,215 @@ export class CampaignPrepRepository extends BaseRepository {
       );
     }
     return activation;
+  }
+
+  async exportStudio(campaignId: string, owner: string) {
+    return this.withTransaction(undefined, async (client) => {
+      await client.query(
+        'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
+      );
+      const campaign = await client.query(
+        'SELECT id,name,description,edition,mode,mood FROM campaigns WHERE id=$1 AND "dmId"=$2',
+        [campaignId, owner],
+      );
+      if (!campaign.rowCount) throw new BackupError('Owner access required.');
+      const objects = await client.query(
+        'SELECT id,kind,title,status,"currentRevision" FROM campaign_objects WHERE "campaignId"=$1 ORDER BY id',
+        [campaignId],
+      );
+      const revisions = await client.query(
+        'SELECT r."objectId",r.revision,r."schemaVersion",r.data,r."dependencyManifest" FROM campaign_object_revisions r JOIN campaign_objects o ON o.id=r."objectId" WHERE o."campaignId"=$1 ORDER BY r."objectId",r.revision',
+        [campaignId],
+      );
+      const pins = await client.query<{ objectId: string }>(
+        'SELECT p."objectId" FROM campaign_object_pins p JOIN campaign_objects o ON o.id=p."objectId" WHERE o."campaignId"=$1 AND p."userId"=$2',
+        [campaignId, owner],
+      );
+      return signBackup(
+        {
+          version: 1,
+          copyId: randomUUID(),
+          campaign: campaign.rows[0],
+          objects: objects.rows,
+          revisions: revisions.rows,
+          pins: pins.rows.map((p) => p.objectId),
+        },
+        owner,
+      );
+    });
+  }
+
+  async restoreStudio(input: unknown, owner: string) {
+    const snapshot = verifyBackup(input, owner);
+    const { campaign, copyId } = snapshot;
+    const copy = prepareCopy(snapshot);
+    return this.withTransaction(undefined, async (client) => {
+      const created = await client.query(
+        'INSERT INTO campaigns (id,name,description,"dmId",scenes,edition,mode,mood) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (id) DO NOTHING',
+        [
+          copyId,
+          campaign.name.slice(0, 236) + ' (restored)',
+          campaign.description,
+          owner,
+          '[]',
+          campaign.edition,
+          campaign.mode,
+          campaign.mood,
+        ],
+      );
+      if (!created.rowCount) {
+        const existing = await client.query(
+          'SELECT id FROM campaigns WHERE id=$1 AND "dmId"=$2',
+          [copyId, owner],
+        );
+        if (!existing.rowCount) throw new BackupError('Copy unavailable.');
+        return { id: copyId, reused: true };
+      }
+      for (const obj of copy.objects) {
+        await client.query(
+          'INSERT INTO campaign_objects (id,"campaignId",kind,title,status,"currentRevision","createdBy","updatedBy") VALUES ($1,$2,$3,$4,$5,$6,$7,$7)',
+          [
+            obj.id,
+            copyId,
+            obj.kind,
+            obj.title,
+            obj.status,
+            obj.currentRevision,
+            owner,
+          ],
+        );
+      }
+      for (const row of copy.revisions) {
+        await this.insertRevision(
+          row.objectId,
+          {
+            ...row,
+            dependencies: row.dependencyManifest,
+            createdBy: owner,
+            requestId: randomUUID(),
+          },
+          client,
+        );
+        await this.insertLinks(
+          row.objectId,
+          row.revision,
+          row.dependencyManifest,
+          client,
+        );
+      }
+      for (const id of copy.pins)
+        await client.query(
+          'INSERT INTO campaign_object_pins ("userId","objectId") VALUES ($1,$2)',
+          [owner, id],
+        );
+      return { id: copyId, reused: false };
+    });
+  }
+
+  async recordStudioOutcome(
+    campaignId: string,
+    owner: string,
+    input: { requestId: string; activationId: string; text: string },
+  ) {
+    return this.withTransaction(undefined, async (client) => {
+      const activation = await this.lockActivation(
+        campaignId,
+        input.activationId,
+        client,
+      );
+      if (activation.status !== 'active')
+        throw new SessionPlanActivationError(
+          'Session is no longer active',
+          'inactive',
+        );
+      const existing = await this.getObject(
+        campaignId,
+        input.requestId,
+        client,
+      );
+      if (existing) {
+        const original = await this.getRevision(existing.id, 1, client);
+        const parsed = campaignEntrySchema.safeParse(original?.data);
+        const content = parsed.success ? parsed.data.content.value : undefined;
+        const envelope =
+          content && typeof content === 'object' && 'nexusStudio' in content
+            ? content.nexusStudio
+            : undefined;
+        const fields =
+          envelope && typeof envelope === 'object' && 'fields' in envelope
+            ? envelope.fields
+            : undefined;
+        if (
+          !fields ||
+          typeof fields !== 'object' ||
+          !('activationId' in fields) ||
+          !('text' in fields) ||
+          fields.activationId !== input.activationId ||
+          fields.text !== input.text ||
+          existing.kind !== 'inbox-note' ||
+          original?.requestId !== input.requestId ||
+          original.createdBy !== owner
+        )
+          throw new SessionPlanActivationError(
+            'Outcome request conflict',
+            'conflict',
+          );
+        return { id: existing.id };
+      }
+      const pinned = await this.getRevision(
+        activation.sessionPlanId,
+        activation.planRevision,
+        client,
+      );
+      const sessionId =
+        sessionPlanSchema.parse(pinned?.data).sessionId ??
+        activation.sessionPlanId;
+      const now = new Date().toISOString();
+      const data = campaignEntrySchema.parse({
+        id: input.requestId,
+        campaignId,
+        revision: 1,
+        schemaVersion: 1,
+        kind: 'inbox-note',
+        visibility: 'dm-only',
+        title: input.text.slice(0, 80),
+        createdAt: now,
+        updatedAt: now,
+        content: {
+          format: 'lexical',
+          schemaVersion: 1,
+          value: {
+            root: { type: 'root', children: [] },
+            nexusStudio: {
+              v: 1,
+              fields: {
+                text: input.text,
+                createdAt: now,
+                sessionId,
+                activationId: input.activationId,
+              },
+            },
+          },
+        },
+      });
+      await client.query(
+        'INSERT INTO campaign_objects (id,"campaignId",kind,title,"createdBy","updatedBy") VALUES ($1,$2,$3,$4,$5,$5)',
+        [data.id, campaignId, data.kind, data.title, owner],
+      );
+      await this.insertRevision(
+        data.id,
+        {
+          revision: 1,
+          schemaVersion: 1,
+          data,
+          dependencies: [],
+          createdBy: owner,
+          requestId: input.requestId,
+        },
+        client,
+      );
+      return { id: data.id };
+    });
   }
 
   private async insertRevision(

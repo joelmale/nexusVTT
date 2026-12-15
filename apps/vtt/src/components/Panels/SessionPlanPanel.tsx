@@ -33,6 +33,66 @@ import {
 import { useGameStore } from '@/stores/gameStore';
 import styles from './SessionPlanPanel.module.css';
 
+function RecordOutcome({ activation }: { activation: SessionPlanActivation }) {
+  const [text, setText] = useState('');
+  const [status, setStatus] = useState('');
+  const [pending, setPending] = useState(false);
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  async function save() {
+    if (pending || !text.trim()) return;
+    setPending(true);
+    try {
+      const response = await fetch(
+        '/api/campaigns/' + activation.campaignId + '/prep/outcomes',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requestId,
+            activationId: activation.id,
+            text,
+          }),
+        },
+      );
+      if (!response.ok) throw new Error();
+      setStatus('Saved privately to Studio Inbox.');
+      setText('');
+      setRequestId(crypto.randomUUID());
+    } catch {
+      setStatus('Save unconfirmed. Check the active session and retry.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <details>
+      <summary>Record outcome</summary>
+      <label>
+        Private session outcome
+        <textarea
+          value={text}
+          disabled={pending}
+          maxLength={4000}
+          onChange={(e) => {
+            setText(e.target.value);
+            setRequestId(crypto.randomUUID());
+            setStatus('');
+          }}
+        />
+      </label>
+      <button
+        className={styles.actionBtnPrimary}
+        type="button"
+        disabled={pending || !text.trim()}
+        onClick={() => void save()}
+      >
+        {pending ? 'Saving…' : 'Save to Studio Inbox'}
+      </button>
+      <span role="status">{status}</span>
+    </details>
+  );
+}
+
 function isValidCampaignId(id: unknown): id is string {
   if (typeof id !== 'string') return false;
   const trimmed = id.trim();
@@ -490,7 +550,12 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
   };
 
   const handleShareHandout = async (step: SessionPlanStep) => {
-    if (step.type !== 'share-handout') return;
+    if (
+      step.type !== 'share-handout' ||
+      !step.publicText ||
+      step.visibility !== 'players'
+    )
+      return;
     setActionInProgress((prev) => ({ ...prev, [step.id]: true }));
     try {
       const result = await commandClient.revealHandout(
@@ -649,6 +714,7 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
           </button>
         </div>
       </header>
+      <RecordOutcome key={activation.id} activation={activation} />
 
       <section className={styles.summaryCard}>
         <div className={styles.statsRow}>
@@ -829,16 +895,26 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
                         </button>
                       )}
 
-                      {step.type === 'share-handout' && (
-                        <button
-                          className={styles.actionBtnPrimary}
-                          disabled={actionInProgress[step.id]}
-                          onClick={() => handleShareHandout(step)}
-                          type="button"
-                        >
-                          <Share2 size={14} /> Reveal Handout
-                        </button>
-                      )}
+                      {step.type === 'share-handout' &&
+                        (step.publicText && step.visibility === 'players' ? (
+                          <div>
+                            <strong>Player preview · {step.title}</strong>
+                            <p>{step.publicText}</p>
+                            <button
+                              className={styles.actionBtnPrimary}
+                              disabled={actionInProgress[step.id]}
+                              onClick={() => handleShareHandout(step)}
+                              type="button"
+                            >
+                              <Share2 size={14} /> Reveal Handout
+                            </button>
+                          </div>
+                        ) : (
+                          <p>
+                            Review and republish this handout in Studio before
+                            revealing it.
+                          </p>
+                        ))}
 
                       {actionFeedback[step.id] && (
                         <span className={styles.actionFeedback}>
@@ -1008,16 +1084,26 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
                           </button>
                         )}
 
-                        {step.type === 'share-handout' && (
-                          <button
-                            className={styles.actionBtnPrimary}
-                            disabled={actionInProgress[step.id]}
-                            onClick={() => handleShareHandout(step)}
-                            type="button"
-                          >
-                            <Share2 size={14} /> Reveal Handout
-                          </button>
-                        )}
+                        {step.type === 'share-handout' &&
+                          (step.publicText && step.visibility === 'players' ? (
+                            <div>
+                              <strong>Player preview · {step.title}</strong>
+                              <p>{step.publicText}</p>
+                              <button
+                                className={styles.actionBtnPrimary}
+                                disabled={actionInProgress[step.id]}
+                                onClick={() => handleShareHandout(step)}
+                                type="button"
+                              >
+                                <Share2 size={14} /> Reveal Handout
+                              </button>
+                            </div>
+                          ) : (
+                            <p>
+                              Review and republish this handout in Studio before
+                              revealing it.
+                            </p>
+                          ))}
 
                         {actionFeedback[step.id] && (
                           <span className={styles.actionFeedback}>

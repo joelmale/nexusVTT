@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   parseCarriedImages,
   validatePrebuiltConfiguration,
+  verifyPrebuiltImages,
 } from '../../../scripts/run-e2e-smoke.js';
 
 const sourceSha = 'a'.repeat(40);
@@ -48,9 +49,34 @@ describe('managed smoke prebuilt configuration', () => {
   });
 
   it('rejects an unknown carried image name', () => {
-    expect(() => parseCarriedImages({ E2E_CARRIED_IMAGES: 'postgres' })).toThrow(
-      'E2E_CARRIED_IMAGES',
+    expect(() =>
+      parseCarriedImages({ E2E_CARRIED_IMAGES: 'postgres' }),
+    ).toThrow('E2E_CARRIED_IMAGES');
+  });
+
+  it('rejects an image from a different source before starting the stack', async () => {
+    await expect(
+      verifyPrebuiltImages(prebuiltEnvironment(), async () => 'b'.repeat(40)),
+    ).rejects.toThrow('image revision');
+  });
+
+  it('checks frontend settings even for a carried image', async () => {
+    const config = prebuiltEnvironment({ E2E_CARRIED_IMAGES: 'frontend' });
+    const inspect = async (image: string, label: string) =>
+      label.endsWith('delta-sync')
+        ? 'false'
+        : image.includes('frontend')
+          ? 'b'.repeat(40)
+          : sourceSha;
+    await expect(verifyPrebuiltImages(config, inspect)).rejects.toThrow(
+      'delta-sync',
     );
+    await expect(
+      verifyPrebuiltImages(
+        { ...config, E2E_EXPECTED_DELTA_SYNC: 'false' },
+        inspect,
+      ),
+    ).resolves.toBeUndefined();
   });
 
   it('keeps local build-from-source mode unchanged', () => {

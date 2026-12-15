@@ -166,6 +166,19 @@ export class SessionPlanPublishValidator {
 
     const plan = parsed.data;
     const issues: SessionPlanPublishIssue[] = [];
+    plan.steps.forEach((step, index) => {
+      if (
+        step.type === 'share-handout' &&
+        (step.visibility !== 'players' || !step.publicText)
+      ) {
+        issues.push({
+          code: 'invalid-plan',
+          path: 'steps.' + index,
+          message:
+            'Select a shared handout with explicit player text before publishing.',
+        });
+      }
+    });
     const stepDependencies = getStepDependencies(plan);
     const dependencyManifest = getManifest(plan, stepDependencies);
     const declaredKeys = new Set(plan.dependencies.map(campaignObjectRefKey));

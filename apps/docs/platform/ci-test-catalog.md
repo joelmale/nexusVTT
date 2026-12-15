@@ -71,6 +71,36 @@ two replicas, and delta-sync together, so they are the main guard for the
 realtime invariants in `apps/vtt/CLAUDE.md` (ACK only after commit,
 compare-and-swap writes, version-neutral reconnects, event order).
 
+### Campaign Studio regression gates
+
+The `studio-journeys` job in `ci.yml` is required by the aggregate check
+when the gateway is affected. It builds shared dependencies and uses PostgreSQL
+for the Studio publication, restore and outcome integration tests. It runs
+the signed-out Chromium suite and the two managed spec files above with zero
+retries. A required scenario must appear exactly once and pass on its first
+attempt. Optional screenshot baselines are separate. The job uploads reports
+for diagnosis. Run the following from the repository root with Chromium,
+Docker and an isolated test database configured.
+
+```sh
+npm run build:contracts
+npm run test:affected-targets
+npm test --workspace @nexus/campaign-studio
+npm run test:integration --workspace nexus-vtt -- campaignStudioPublish
+npm run test:studio --workspace nexus-vtt -- --workers=2 --retries=0
+npm run test:e2e --workspace nexus-vtt -- studio-authoring studio-deployment --retries=0
+```
+
+For a machine-readable report, set `PLAYWRIGHT_JSON_OUTPUT_FILE` to an
+absolute file path, add `--reporter=list,json` to the browser command and run
+`node scripts/ci/verify-studio-report.mjs <file> demo` or use `live` for
+the managed tests. The affected-target suite tests report rejection for
+missing, duplicated, interrupted, skipped, failed, timed-out and retried cases.
+Before eligible promotion, `delivery.yml` reruns managed Studio journeys on
+the candidate images and compares the tested digests before promotion.
+The weekly job includes four synthetic search sizes. Search correctness gates
+the run. Median timings are diagnostic and depend on runner load.
+
 ### VTT: managed E2E smoke (weekly)
 
 - **Purpose:** prove the stack works as deployed across two replicas and databases.

@@ -323,6 +323,8 @@ export const sessionPlanStepSchema = z.discriminatedUnion('type', [
   }),
   sessionPlanStepBaseSchema.extend({
     type: z.literal('share-handout'),
+    // Legacy revisions remain readable but require review before release.
+    publicText: z.string().trim().min(1).optional(),
     assetRef: assetObjectRefSchema,
   }),
   sessionPlanStepBaseSchema.extend({
@@ -452,3 +454,49 @@ export const sessionPlanActivationSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 export type SessionPlanActivation = z.infer<typeof sessionPlanActivationSchema>;
+
+/** Same-installation backup. Binary assets stay with the asset service. */
+export const studioBackupSchema = z.object({
+  version: z.literal(1),
+  copyId: z.string().uuid(),
+  campaign: z.object({
+    id: z.string().uuid(),
+    name: z.string().min(1),
+    description: z.string().nullable(),
+    edition: z.string(),
+    mode: z.string(),
+    mood: z.string().nullable(),
+  }),
+  objects: z.array(
+    z.object({
+      id: z.string().uuid(),
+      kind: z.union([
+        campaignEntryKindSchema,
+        z.enum(['session-plan', 'campaign-map', 'scene-template']),
+      ]),
+      title: z.string(),
+      currentRevision: z.number().int().positive(),
+      status: campaignObjectStatusSchema,
+    }),
+  ),
+  revisions: z.array(
+    z.object({
+      objectId: z.string().uuid(),
+      revision: z.number().int().positive(),
+      schemaVersion: z.number().int().positive(),
+      data: z.unknown(),
+      dependencyManifest: z.array(campaignObjectRefSchema),
+    }),
+  ),
+  pins: z.array(z.string().uuid()),
+});
+export const signedStudioBackupSchema = z.object({
+  snapshot: studioBackupSchema,
+  signature: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type StudioBackup = z.infer<typeof studioBackupSchema>;
+export const studioOutcomeSchema = z.object({
+  requestId: z.string().uuid(),
+  activationId: z.string().uuid(),
+  text: z.string().trim().min(1).max(4000),
+});

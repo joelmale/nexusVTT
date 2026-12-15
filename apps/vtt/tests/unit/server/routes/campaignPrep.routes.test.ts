@@ -180,6 +180,13 @@ describe('campaign prep routes', () => {
       `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/prep/objects`,
     );
     expect(list.status).toBe(200);
+    for (const path of ['backup', 'restore-copy', 'outcomes']) {
+      const denied = await fetch(
+        baseUrl + '/api/campaigns/' + CAMPAIGN_ID + '/prep/' + path,
+        { method: path === 'backup' ? 'GET' : 'POST' },
+      );
+      expect(denied.status).toBe(403);
+    }
 
     campaignPrep.getActiveSessionPlanActivation.mockResolvedValueOnce(null);
     const active = await fetch(
@@ -192,7 +199,10 @@ describe('campaign prep routes', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: 'session-12', requestId: REQUEST_ID }),
+        body: JSON.stringify({
+          sessionId: 'session-12',
+          requestId: REQUEST_ID,
+        }),
       },
     );
     expect(activate.status).toBe(403);

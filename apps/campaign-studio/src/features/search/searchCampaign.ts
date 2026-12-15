@@ -74,6 +74,33 @@ function textsByEntity(bundle: CampaignFixtureBundle): Map<string, string[]> {
   return texts;
 }
 
+interface SearchEntry {
+  entity: EntityRef;
+  label: string;
+  body: string[];
+  haystack: string;
+}
+
+// Like the entity index, this cache expires with the immutable bundle snapshot.
+const indexes = new WeakMap<CampaignFixtureBundle, SearchEntry[]>();
+function searchEntries(bundle: CampaignFixtureBundle): SearchEntry[] {
+  const cached = indexes.get(bundle);
+  if (cached) return cached;
+  const texts = textsByEntity(bundle);
+  const entries = listEntities(bundle).map((entity) => {
+    const label = entity.label.toLowerCase();
+    const body = texts.get(entity.id) ?? [];
+    return {
+      entity,
+      label,
+      body,
+      haystack: label + '\n' + body.map(plain).join('\n').toLowerCase(),
+    };
+  });
+  indexes.set(bundle, entries);
+  return entries;
+}
+
 function excerpt(text: string, term: string): string | undefined {
   const flat = plain(text).replace(/\s+/g, ' ');
   const at = flat.toLowerCase().indexOf(term);
@@ -104,15 +131,10 @@ export function searchCampaign(
   const includeSecrets = resolvedOptions.includeSecrets ?? true;
 
   const words = phrase.split(/\s+/);
-  const texts = textsByEntity(bundle);
-
   const results: SearchResult[] = [];
-  for (const entity of listEntities(bundle)) {
+  for (const { entity, label, body, haystack } of searchEntries(bundle)) {
     if (!entity.href) continue;
     if (!includeSecrets && entity.kind === 'secret') continue;
-    const label = entity.label.toLowerCase();
-    const body = texts.get(entity.id) ?? [];
-    const haystack = `${label}\n${body.map(plain).join('\n').toLowerCase()}`;
     if (!words.every((word) => haystack.includes(word))) continue;
 
     const inLabel = words.every((word) => label.includes(word));

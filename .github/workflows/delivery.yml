@@ -253,7 +253,7 @@ jobs:
       disposition: ${{ steps.eligibility.outputs.disposition }}
       publication: ${{ steps.promotion.outcome }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     concurrency:
       group: nexus-release-promotion
       cancel-in-progress: false
@@ -300,6 +300,49 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Set up Node for candidate smoke
+        if: steps.eligibility.outputs.disposition == 'eligible'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: Run Studio against the candidate digests
+        if: steps.eligibility.outputs.disposition == 'eligible'
+        shell: bash
+        env:
+          E2E_SOURCE_SHA: ${{ needs.resolve.outputs.source_sha }}
+          AFFECTED_RELEASE_IMAGES: ${{ needs.resolve.outputs.release_images }}
+          ALL_RELEASE_IMAGES: ${{ needs.resolve.outputs.all_release_images }}
+          E2E_PREBUILT: '1'
+          E2E_EXPECTED_DELTA_SYNC: 'false'
+        run: |
+          npm ci
+          npm run build:contracts
+          npx playwright install --with-deps chromium
+          carried=()
+          for image in frontend backend asset-service; do
+            repo=$(jq -er --arg image "$image" '.[] | select(.name==$image) | .repository' <<< "$ALL_RELEASE_IMAGES")
+            source="$repo:sha-$E2E_SOURCE_SHA"
+            if ! jq -e --arg image "$image" '.[] | select(.name==$image)' <<< "$AFFECTED_RELEASE_IMAGES" >/dev/null; then
+              source="$repo:latest"
+              carried+=("$image")
+            fi
+            digest=$(docker buildx imagetools inspect "$source" | awk '/^Digest:/ && !d {d=$2} END {print d}')
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            echo "$digest" > "$RUNNER_TEMP/studio-$image"
+            docker pull "$repo@$digest"
+            case "$image" in
+              frontend) export E2E_FRONTEND_IMAGE="$repo@$digest" ;;
+              backend) export E2E_BACKEND_IMAGE="$repo@$digest" ;;
+              asset-service) export E2E_ASSET_IMAGE="$repo@$digest" ;;
+            esac
+          done
+          E2E_CARRIED_IMAGES="$(IFS=,; echo "${carried[*]}")"
+          export E2E_CARRIED_IMAGES
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$GITHUB_WORKSPACE/studio-candidate.json"
+          npm run test:e2e --workspace nexus-vtt -- studio-authoring studio-deployment --retries=0 --reporter=list,json
+          node scripts/ci/verify-studio-report.mjs studio-candidate.json live
+
       - name: Promote digests and write release manifest
         id: promotion
         if: steps.eligibility.outputs.disposition == 'eligible'
@@ -327,6 +370,9 @@ jobs:
             if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
               echo "could not resolve digest for $source" >&2
               exit 1
+            fi
+            if [[ -f "$RUNNER_TEMP/studio-$image" ]]; then
+              [[ "$(cat "$RUNNER_TEMP/studio-$image")" == "$digest" ]] || exit 1
             fi
             docker buildx imagetools create "${tags[@]}" "$repository@$digest"
             printf '%s{"name":"%s","source":"%s","digest":"%s","changed":%s}' \

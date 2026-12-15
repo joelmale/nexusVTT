@@ -1,8 +1,15 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { BundleStore, SaveResult } from './bundleStore';
+import { DraftRecovery } from './DraftRecovery';
 import { AddRow, EditableSection } from './EditableSection';
 import { renderInSection } from './testUtils';
 
@@ -80,6 +87,67 @@ function editableStore(
 }
 
 describe('EditableSection', () => {
+  it('recovers a rejected draft after in-app navigation and saves on retry', async () => {
+    const drafts = new Map<string, Record<string, unknown>>();
+    const updateItem = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: 'Offline' })
+      .mockResolvedValue({ ok: true });
+    const renderEntry = () =>
+      renderInSection(
+        <DraftRecovery.Provider value={drafts}>
+          <Section />
+        </DraftRecovery.Provider>,
+        { store: editableStore(updateItem) },
+      );
+    const first = renderEntry();
+    await first.user.click(screen.getByRole('button', { name: 'Edit' }));
+    await first.user.type(screen.getByLabelText('Name'), ' recovered');
+    await first.user.tab();
+    await screen.findByRole('alert');
+    const download = screen.getByRole('link', {
+      name: /Download private draft/,
+    });
+    expect(decodeURIComponent(download.getAttribute('href')!)).toContain(
+      'Captain Serin recovered',
+    );
+    first.unmount();
+    const second = renderEntry();
+    expect(screen.getByRole('alertdialog')).toHaveAccessibleName(
+      'Review your unsaved draft',
+    );
+    expect(screen.getByLabelText('Name')).toHaveValue(
+      'Captain Serin recovered',
+    );
+    await second.user.click(
+      screen.getByRole('button', { name: 'Keep my changes' }),
+    );
+    await waitFor(() => expect(drafts.size).toBe(0));
+    expect(updateItem).toHaveBeenLastCalledWith('npc', 'npc-1', {
+      name: 'Captain Serin recovered',
+    });
+  });
+  it('applies field choices independently after a conflict', async () => {
+    const updateItem = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, conflict: true })
+      .mockResolvedValue({ ok: true });
+    const { user } = renderInSection(<RefetchableSection />, {
+      store: editableStore(updateItem),
+    });
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const name = screen.getByLabelText('Name');
+    const role = screen.getByLabelText('Role');
+    await user.type(name, ' Dhal');
+    fireEvent.change(role, { target: { value: 'Harbor Master retired' } });
+    await user.tab();
+    await screen.findByRole('alertdialog');
+    await user.click(screen.getByRole('checkbox', { name: 'Keep saved Name' }));
+    await user.click(screen.getByRole('button', { name: 'Apply selection' }));
+    expect(updateItem).toHaveBeenLastCalledWith('npc', 'npc-1', {
+      role: 'Harbor Master retired',
+    });
+  });
   it('has no Edit button when the store is read-only', () => {
     renderInSection(<Section />);
     expect(
@@ -379,7 +447,9 @@ describe('AddRow', () => {
   });
 
   it('renders pin button and calls store.togglePin when editable', async () => {
-    const togglePin = vi.fn().mockResolvedValue({ ok: true, id: 'npc-1', pinned: true });
+    const togglePin = vi
+      .fn()
+      .mockResolvedValue({ ok: true, id: 'npc-1', pinned: true });
     const { user } = renderInSection(<Section />, {
       store: { editable: true, togglePin },
       bundle: { pinnedObjectIds: [] },
@@ -394,7 +464,9 @@ describe('AddRow', () => {
   });
 
   it('renders unpin button when item is already pinned', async () => {
-    const togglePin = vi.fn().mockResolvedValue({ ok: true, id: 'npc-1', pinned: false });
+    const togglePin = vi
+      .fn()
+      .mockResolvedValue({ ok: true, id: 'npc-1', pinned: false });
     const { user } = renderInSection(
       <EditableSection
         id="npc-1"

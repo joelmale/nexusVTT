@@ -295,13 +295,13 @@ export const session12Plan: SessionPlan = {
     {
       id: 'step-lore-bell-rhyme',
       order: 14,
-      kind: 'handout',
+      kind: 'choice',
       track: 'parallel',
       title: 'Lore: The Bell Rhyme of the Shoals',
       durationMinutes: 3,
-      visibility: 'shared',
+      visibility: 'dm-only',
       objectId: 'lore-bell-rhyme-shoals',
-      body: "Share if the party asks about the harbor bell sound at the closing beat. Seeds the Choir Below subplot for act 3.",
+      body: 'Share if the party asks about the harbor bell sound at the closing beat. Seeds the Choir Below subplot for act 3.',
     },
   ],
   notes: [
@@ -324,7 +324,11 @@ export const session13Plan: SessionPlan = {
   lastEdited: 'Yesterday',
   estimatedMinutes: 210,
   readiness: [
-    { id: 'readiness-s13-recap', label: 'Recap of session 12 outcome', complete: false },
+    {
+      id: 'readiness-s13-recap',
+      label: 'Recap of session 12 outcome',
+      complete: false,
+    },
     {
       id: 'readiness-s13-scene',
       label: 'Flooded Undercroft scene built',
@@ -496,7 +500,7 @@ export const session13Plan: SessionPlan = {
   ],
   notes: [
     'Success is measured by choices, not a clean fight. The flood is the main antagonist.',
-    "If session 12 ends with the ledger lost, Pell can supply the Dawn Petrel crew roll to keep the tunnel lead alive.",
+    'If session 12 ends with the ledger lost, Pell can supply the Dawn Petrel crew roll to keep the tunnel lead alive.',
     'Prepare a fallback: if the party skips Rook, the Synod bribes a clerk to open the stair.',
   ],
   playerFacingSummary:
@@ -564,7 +568,10 @@ function deriveSessionLinks(sessionId: string, number: number) {
 
 type SessionLinks = ReturnType<typeof deriveSessionLinks>;
 
-function mergeLinks(base: SessionLinks, extra: Partial<SessionLinks>): SessionLinks {
+function mergeLinks(
+  base: SessionLinks,
+  extra: Partial<SessionLinks>,
+): SessionLinks {
   return {
     questIds: unique([...(extra.questIds ?? []), ...base.questIds]),
     npcIds: unique([...(extra.npcIds ?? []), ...base.npcIds]),

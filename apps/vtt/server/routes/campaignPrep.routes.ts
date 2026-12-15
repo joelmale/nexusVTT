@@ -1,5 +1,10 @@
 import { Router, type Request, type Response } from 'express';
-import { campaignEntrySchema, sessionPlanSchema } from '@nexus/game-contracts';
+import { BackupError } from '../campaign-prep/studioBackup.js';
+import {
+  studioOutcomeSchema,
+  campaignEntrySchema,
+  sessionPlanSchema,
+} from '@nexus/game-contracts';
 
 import type { DatabaseService } from '../database.js';
 import {
@@ -185,17 +190,12 @@ export function createCampaignPrepRouter({
             .status(400)
             .json({ error: 'campaignId must be a valid UUID' });
         }
-        const access = await db.campaigns.getCampaignAccess(
-          campaignId,
-          userId,
-        );
+        const access = await db.campaigns.getCampaignAccess(campaignId, userId);
         if (!access) {
           return res.status(404).json({ error: 'Campaign not found' });
         }
         if (!access.role) {
-          return res
-            .status(403)
-            .json({ error: 'Campaign DM access required' });
+          return res.status(403).json({ error: 'Campaign DM access required' });
         }
         if (!allows(access.role, req)) {
           return res.status(403).json({
@@ -221,6 +221,77 @@ export function createCampaignPrepRouter({
     '/campaigns/:campaignId/session-plans',
     requireAuthenticatedNonGuest,
     campaignRoleGuard((role, req) => role === 'owner' || req.method === 'GET'),
+  );
+
+  const ownerOnly = campaignRoleGuard((role) => role === 'owner');
+  router.get(
+    '/campaigns/:campaignId/prep/backup',
+    ownerOnly,
+    async (req, res) => {
+      try {
+        res.set('Cache-Control', 'no-store');
+        return res.json(
+          await db.campaignPrep.exportStudio(
+            routeParameter(req.params.campaignId),
+            sessionUserId(req)!,
+          ),
+        );
+      } catch (error) {
+        return res.status(422).json({
+          error:
+            error instanceof BackupError
+              ? error.message
+              : 'Unable to export campaign.',
+        });
+      }
+    },
+  );
+  router.post(
+    '/campaigns/:campaignId/prep/restore-copy',
+    ownerOnly,
+    async (req, res) => {
+      try {
+        return res.json(
+          await db.campaignPrep.restoreStudio(req.body, sessionUserId(req)!),
+        );
+      } catch (error) {
+        return res.status(error instanceof BackupError ? 400 : 500).json({
+          error:
+            error instanceof BackupError
+              ? error.message
+              : 'Unable to restore campaign.',
+        });
+      }
+    },
+  );
+  router.post(
+    '/campaigns/:campaignId/prep/outcomes',
+    ownerOnly,
+    async (req, res) => {
+      const input = studioOutcomeSchema.safeParse(req.body);
+      if (!input.success)
+        return res.status(400).json({ error: 'Invalid outcome.' });
+      try {
+        return res.json(
+          await db.campaignPrep.recordStudioOutcome(
+            routeParameter(req.params.campaignId),
+            sessionUserId(req)!,
+            input.data,
+          ),
+        );
+      } catch (error) {
+        return res
+          .status(
+            error instanceof SessionPlanActivationError
+              ? activationErrorStatus(error)
+              : 500,
+          )
+          .json({
+            error:
+              'Could not save outcome. Check the active session and retry.',
+          });
+      }
+    },
   );
 
   router.get('/campaigns/:campaignId/prep/objects', async (req, res) => {

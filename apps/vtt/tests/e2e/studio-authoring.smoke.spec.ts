@@ -197,6 +197,58 @@ test('Studio toolkit persists compendium items with a holder, inbox notes, and o
       `/codex-dm/campaigns/${campaign.id}/npcs/${npc.id}`,
     );
 
+    await page.keyboard.press('Control+Shift+n');
+    const capture = page.getByRole('dialog', { name: /Quick Capture/i });
+    await capture
+      .locator('#quick-capture-text')
+      .fill('Mira Thorn\nowes the ferryman a silver lantern');
+    await capture.locator('#quick-capture-target').selectOption('npc');
+    await capture.getByRole('button', { name: /^Capture/ }).click();
+    await expect(capture).toBeHidden();
+    await page.reload();
+    await expect(
+      page.getByRole('heading', { name: 'Moonblade' }),
+    ).toBeVisible();
+    await page.keyboard.press('Control+k');
+    await page
+      .getByRole('combobox', { name: 'Search this campaign' })
+      .fill('Mira Thorn');
+    await page
+      .getByRole('option')
+      .filter({ hasText: /Mira Thorn.*NPC/i })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/npcs\//);
+    await expect(page.getByText(/owes the ferryman/).first()).toBeVisible();
+
+    // A signed export restores to an independent campaign. Retrying opens the same copy.
+    const prep = '/api/campaigns/' + campaign.id + '/prep';
+    const backup = await context.request.get(prep + '/backup');
+    expect(backup.ok(), await backup.text()).toBe(true);
+    const snapshot = await backup.json();
+    const damaged = await context.request.post(prep + '/restore-copy', {
+      data: { ...snapshot, signature: 'invalid' },
+    });
+    expect(damaged.status()).toBe(400);
+    for (const reused of [false, true]) {
+      const restored = await context.request.post(prep + '/restore-copy', {
+        data: snapshot,
+      });
+      expect(restored.ok(), await restored.text()).toBe(true);
+      expect(await restored.json()).toEqual({
+        id: snapshot.snapshot.copyId,
+        reused,
+      });
+    }
+    const copyPrep = '/api/campaigns/' + snapshot.snapshot.copyId + '/prep';
+    const copy = await (await context.request.get(copyPrep + '/backup')).json();
+    expect(copy.snapshot.objects).toHaveLength(
+      snapshot.snapshot.objects.length,
+    );
+    expect(copy.snapshot.pins).toHaveLength(1);
+    expect(copy.snapshot.pins).not.toContain(npc.id);
+    expect(JSON.stringify(copy.snapshot.revisions)).not.toContain(npc.id);
+
     // 6. Verify pin list reflects pinned NPC
     const pinsRes = await context.request.get(
       `/api/campaigns/${campaign.id}/prep/pins`,

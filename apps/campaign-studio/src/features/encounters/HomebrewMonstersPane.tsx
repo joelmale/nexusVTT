@@ -30,7 +30,9 @@ export function HomebrewMonstersPane() {
   const [selectedCr, setSelectedCr] = useState('all');
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [editingMonster, setEditingMonster] = useState<Partial<HomebrewMonster> | undefined>();
+  const [editingMonster, setEditingMonster] = useState<
+    Partial<HomebrewMonster> | undefined
+  >();
 
   const filtered = useMemo(
     () =>
@@ -144,7 +146,13 @@ export function HomebrewMonstersPane() {
           {filtered.map((m) => {
             const xp = xpForCr(m.cr);
             return (
-              <article aria-label={m.name} className={styles.card} key={m.id}>
+              <article
+                id={`creature-${m.id}`}
+                tabIndex={-1}
+                aria-label={m.name}
+                className={styles.card}
+                key={m.id}
+              >
                 <header className={styles.cardHeader}>
                   <div className={styles.cardTitleGroup}>
                     <h3 className={styles.cardTitle}>{m.name}</h3>

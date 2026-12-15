@@ -17,6 +17,35 @@ import { searchCampaign } from './searchCampaign';
 const ashes = getFixtureBundle('ashes-of-veyra', 'test')!;
 
 describe('searchCampaign', () => {
+  it.each([50, 500, 5000, 20000])(
+    'retrieves a unique body match among %i NPCs',
+    (size) => {
+      const npcs = Array.from({ length: size }, (_, index) => ({
+        ...ashes.npcs[0],
+        id: 'generated-' + index,
+        name: 'Trader ' + index,
+        motivation:
+          index === size - 1 ? 'Find MoonstoneBeacon' : 'Get supplies',
+      }));
+      const bundle = { ...ashes, npcs };
+      const times = [];
+      for (let i = 0; i < 5; i++) {
+        const start = performance.now();
+        const hits = searchCampaign(bundle, 'moonstonebeacon');
+        times.push(performance.now() - start);
+        expect(hits.map((hit) => hit.entity.id)).toEqual([npcs[size - 1].id]);
+      }
+      console.info(
+        'Studio search',
+        size,
+        'NPCs first ms',
+        times[0].toFixed(1),
+        'median ms',
+        times.sort((a, b) => a - b)[2].toFixed(1),
+      );
+    },
+    15000,
+  );
   it('returns nothing for a blank query', () => {
     expect(searchCampaign(ashes, '')).toEqual([]);
     expect(searchCampaign(ashes, '   ')).toEqual([]);
@@ -37,7 +66,11 @@ describe('searchCampaign', () => {
     const npc = ashes.npcs.find((item) => item.motivation.length > 40)!;
     const word = npc.motivation
       .split(/\W+/)
-      .filter((part) => part.length > 5 && !npc.name.toLowerCase().includes(part.toLowerCase()))
+      .filter(
+        (part) =>
+          part.length > 5 &&
+          !npc.name.toLowerCase().includes(part.toLowerCase()),
+      )
       .sort((a, b) => b.length - a.length)[0];
     const hit = searchCampaign(ashes, word, 50).find(
       (result) => result.entity.id === npc.id,
@@ -166,7 +199,7 @@ describe('searchCampaign', () => {
     expect(secretHits[0]?.entity).toMatchObject({
       id: 'secret-obsidian-vault',
       kind: 'secret',
-      href: '/notes?tab=secrets',
+      href: '/notes?tab=secrets#secret-secret-obsidian-vault',
     });
 
     expect(
@@ -180,14 +213,14 @@ describe('searchCampaign', () => {
     expect(inboxHits[0]?.entity).toMatchObject({
       id: 'inbox-tavern-brawl',
       kind: 'note',
-      href: '/notes?tab=inbox',
+      href: '/notes?tab=inbox#inbox-inbox-tavern-brawl',
     });
 
     const monsterHits = searchCampaign(bundle, 'astral tide');
     expect(monsterHits[0]?.entity).toMatchObject({
       id: 'monster-void-leviathan',
       kind: 'encounter',
-      href: '/encounters?tab=bestiary',
+      href: '/encounters?tab=bestiary#creature-monster-void-leviathan',
     });
   });
 });
@@ -203,7 +236,9 @@ describe('CampaignSearchDialog', () => {
     const { user } = renderInSection(
       <CampaignSearchDialog onClose={onClose} open />,
     );
-    const input = screen.getByRole('combobox', { name: 'Search this campaign' });
+    const input = screen.getByRole('combobox', {
+      name: 'Search this campaign',
+    });
     expect(input).toHaveFocus();
     expect(screen.getByText('Type to search this campaign.')).toBeVisible();
 
@@ -240,7 +275,9 @@ describe('search from a section page', () => {
   it('opens from the top bar button instead of the planned notice', async () => {
     const { user } = renderSection('/demo/ashes-of-veyra/npcs');
     await user.click(screen.getByRole('button', { name: 'Search campaign' }));
-    expect(screen.getByRole('dialog', { name: 'Search campaign' })).toBeVisible();
+    expect(
+      screen.getByRole('dialog', { name: 'Search campaign' }),
+    ).toBeVisible();
     expect(screen.queryByLabelText('Capability notice')).toBeNull();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();

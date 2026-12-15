@@ -18,6 +18,21 @@ import {
 } from './affected-targets.mjs';
 
 const config = loadConfig();
+test.each([
+  'apps/campaign-studio/src/App.tsx',
+  'apps/vtt/server/routes/campaignPrep.routes.ts',
+  'packages/game-contracts/src/prep.ts',
+  'apps/vtt/tests/studio/continuity.spec.ts',
+  'apps/vtt/docker/nginx.conf',
+])('selects the gateway Studio gate for %s', (path) => {
+  expect(decide(path).affectedTargets).toContain('gateway');
+});
+test('documentation alone skips Studio journeys', () => {
+  expect(decide('apps/docs/platform/index.md').affectedTargets).not.toContain(
+    'gateway',
+  );
+});
+
 const allTargets = Object.keys(config.targets);
 
 function decide(...paths) {
@@ -161,11 +176,7 @@ describe('representative Stage 3A change classes', () => {
       'apps/codex/services/admin-ui/src/App.tsx',
       ['control-api', 'codex-admin-ui', 'gateway'],
     ],
-    [
-      'DM UI',
-      'apps/campaign-studio/src/App.tsx',
-      ['codex-dm-ui', 'gateway'],
-    ],
+    ['DM UI', 'apps/campaign-studio/src/App.tsx', ['codex-dm-ui', 'gateway']],
     [
       'document API',
       'apps/codex/services/doc-api/src/server.ts',
@@ -191,16 +202,14 @@ describe('representative Stage 3A change classes', () => {
     expectAffected(decide(path), expected);
   });
 
-  test.each([
-    'package.json',
-    'package-lock.json',
-    '.npmrc',
-    '.prettierrc',
-  ])('fans root dependency or tooling input %s out to every target', (path) => {
-    const decision = decide(path);
-    expect(decision.mode).toBe('targeted');
-    expectAffected(decision, allTargets);
-  });
+  test.each(['package.json', 'package-lock.json', '.npmrc', '.prettierrc'])(
+    'fans root dependency or tooling input %s out to every target',
+    (path) => {
+      const decision = decide(path);
+      expect(decision.mode).toBe('targeted');
+      expectAffected(decision, allTargets);
+    },
+  );
 
   test.each([
     [

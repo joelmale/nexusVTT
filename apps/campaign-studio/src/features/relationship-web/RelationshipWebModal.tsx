@@ -144,7 +144,10 @@ export function RelationshipWebModal({
   }, [positionedNodes]);
 
   const selectedNode = useMemo(
-    () => (selectedNodeId ? rawGraph.nodes.find((n) => n.id === selectedNodeId) : undefined),
+    () =>
+      selectedNodeId
+        ? rawGraph.nodes.find((n) => n.id === selectedNodeId)
+        : undefined,
     [selectedNodeId, rawGraph.nodes],
   );
 
@@ -172,7 +175,7 @@ export function RelationshipWebModal({
     return set;
   }, [hoveredNodeId, selectedNodeId, filteredGraph.edges]);
 
-  if (!isOpen) return null;
+  if (!isOpen || isPlayerView) return null;
 
   function handleMouseDown(e: MouseEvent<SVGSVGElement>) {
     // Only drag with left mouse click on background
@@ -215,7 +218,10 @@ export function RelationshipWebModal({
           const current = secret.attachedTo ?? [];
           if (!current.some((a) => a.id === targetNode.id)) {
             const res = await store.updateItem('secret', secret.id, {
-              attachedTo: [...current, { kind: targetNode.kind, id: targetNode.id }],
+              attachedTo: [
+                ...current,
+                { kind: targetNode.kind, id: targetNode.id },
+              ],
             });
             if (!res.ok) setLinkError(res.error || 'Failed to link entity');
           }
@@ -226,7 +232,10 @@ export function RelationshipWebModal({
           const current = secret.attachedTo ?? [];
           if (!current.some((a) => a.id === selectedNode.id)) {
             const res = await store.updateItem('secret', secret.id, {
-              attachedTo: [...current, { kind: selectedNode.kind, id: selectedNode.id }],
+              attachedTo: [
+                ...current,
+                { kind: selectedNode.kind, id: selectedNode.id },
+              ],
             });
             if (!res.ok) setLinkError(res.error || 'Failed to link entity');
           }
@@ -353,7 +362,9 @@ export function RelationshipWebModal({
       const attachedId = edge.target;
       const secret = bundle.secrets?.find((s) => s.id === secretId);
       if (secret) {
-        const updated = (secret.attachedTo ?? []).filter((a) => a.id !== attachedId);
+        const updated = (secret.attachedTo ?? []).filter(
+          (a) => a.id !== attachedId,
+        );
         await store.updateItem('secret', secret.id, { attachedTo: updated });
       }
     } else if (edge.kind === 'member-of') {
@@ -382,7 +393,9 @@ export function RelationshipWebModal({
         await store.updateItem('item', item.id, { holder: { kind: 'none' } });
       }
     } else if (edge.kind === 'wants') {
-      const quest = bundle.quests?.find((q) => q.id === edge.target || q.id === edge.source);
+      const quest = bundle.quests?.find(
+        (q) => q.id === edge.target || q.id === edge.source,
+      );
       if (quest && quest.giverNpcId === partnerId) {
         await store.updateItem('quest', quest.id, { giverNpcId: undefined });
       }
@@ -390,7 +403,12 @@ export function RelationshipWebModal({
   };
 
   return (
-    <div className={styles.backdrop} role="dialog" aria-modal="true" aria-label="Campaign Relationship Web">
+    <div
+      className={styles.backdrop}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Campaign Relationship Web"
+    >
       <div className={styles.modal}>
         {/* Header */}
         <header className={styles.header}>
@@ -402,7 +420,8 @@ export function RelationshipWebModal({
             <div className={styles.subtitle}>
               <span>Cross-entity connection graph</span>
               <span className={styles.nodeCountBadge}>
-                {positionedNodes.length} nodes · {filteredGraph.edges.length} links
+                {positionedNodes.length} nodes · {filteredGraph.edges.length}{' '}
+                links
               </span>
             </div>
           </div>
@@ -419,7 +438,11 @@ export function RelationshipWebModal({
         {/* Toolbar */}
         <div className={styles.toolbar}>
           <div className={styles.searchWrap}>
-            <Search size={15} className={styles.searchIcon} aria-hidden="true" />
+            <Search
+              size={15}
+              className={styles.searchIcon}
+              aria-hidden="true"
+            />
             <input
               type="text"
               className={styles.searchInput}
@@ -517,7 +540,8 @@ export function RelationshipWebModal({
 
                 const isDimmed = highlightedNodeIds && !isConnectedToActive;
 
-                const color = RELATIONSHIP_COLORS[edge.kind] ?? 'var(--studio-text-subtle)';
+                const color =
+                  RELATIONSHIP_COLORS[edge.kind] ?? 'var(--studio-text-subtle)';
 
                 return (
                   <g key={edge.id}>
@@ -542,7 +566,8 @@ export function RelationshipWebModal({
                 const isHighlighted = highlightedNodeIds?.has(node.id);
                 const isDimmed = highlightedNodeIds && !isHighlighted;
 
-                const nodeColor = NODE_KIND_COLORS[node.kind] ?? 'var(--studio-text)';
+                const nodeColor =
+                  NODE_KIND_COLORS[node.kind] ?? 'var(--studio-text)';
                 const kindLetter = NODE_KIND_LETTERS[node.kind] ?? '•';
 
                 return (
@@ -569,9 +594,7 @@ export function RelationshipWebModal({
                       r={isSelected || isHovered ? 14 : 11}
                       fill={nodeColor}
                     />
-                    <text className={styles.nodeKindLetter}>
-                      {kindLetter}
-                    </text>
+                    <text className={styles.nodeKindLetter}>{kindLetter}</text>
                     <text
                       y={isSelected || isHovered ? 34 : 30}
                       className={styles.nodeText}
@@ -580,8 +603,18 @@ export function RelationshipWebModal({
                     </text>
                     {node.isPinned && (
                       <g transform="translate(10, -16) scale(0.6)">
-                        <circle r={10} fill="var(--studio-surface-raised)" stroke="var(--studio-gold)" strokeWidth={2} />
-                        <text textAnchor="middle" dominantBaseline="central" fontSize={11} fill="var(--studio-gold)">
+                        <circle
+                          r={10}
+                          fill="var(--studio-surface-raised)"
+                          stroke="var(--studio-gold)"
+                          strokeWidth={2}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={11}
+                          fill="var(--studio-gold)"
+                        >
                           ★
                         </text>
                       </g>
@@ -596,9 +629,13 @@ export function RelationshipWebModal({
           {selectedNode && (
             <aside className={styles.inspector} aria-label="Entity Details">
               <div className={styles.inspectorHeader}>
-                <span className={styles.inspectorKind}>{selectedNode.kind}</span>
+                <span className={styles.inspectorKind}>
+                  {selectedNode.kind}
+                </span>
                 <h3 className={styles.inspectorTitle}>{selectedNode.label}</h3>
-                <span className={styles.inspectorSubtitle}>{selectedNode.subtitle}</span>
+                <span className={styles.inspectorSubtitle}>
+                  {selectedNode.subtitle}
+                </span>
 
                 <div className={styles.inspectorActions}>
                   {focusedNodeId === selectedNode.id ? (
@@ -629,7 +666,9 @@ export function RelationshipWebModal({
                     <button
                       type="button"
                       className={styles.smallButton}
-                      onClick={() => onNavigateToEntity(selectedNode.kind, selectedNode.id)}
+                      onClick={() =>
+                        onNavigateToEntity(selectedNode.kind, selectedNode.id)
+                      }
                     >
                       Open in Section
                     </button>
@@ -642,15 +681,21 @@ export function RelationshipWebModal({
               </div>
 
               {selectedRelations.length === 0 ? (
-                <div className={styles.inspectorSubtitle}>No direct connections found.</div>
+                <div className={styles.inspectorSubtitle}>
+                  No direct connections found.
+                </div>
               ) : (
                 <ul className={styles.relationsList}>
                   {selectedRelations.map((edge) => {
                     const isSource = edge.source === selectedNode.id;
                     const partnerId = isSource ? edge.target : edge.source;
-                    const partner = rawGraph.nodes.find((n) => n.id === partnerId);
+                    const partner = rawGraph.nodes.find(
+                      (n) => n.id === partnerId,
+                    );
                     const label = RELATIONSHIP_LABELS[edge.kind] ?? edge.kind;
-                    const color = RELATIONSHIP_COLORS[edge.kind] ?? 'var(--studio-text-muted)';
+                    const color =
+                      RELATIONSHIP_COLORS[edge.kind] ??
+                      'var(--studio-text-muted)';
 
                     return (
                       <li
@@ -722,7 +767,9 @@ export function RelationshipWebModal({
                       <select
                         className={styles.linkSelect}
                         value={linkRelKind}
-                        onChange={(e) => setLinkRelKind(e.target.value as RelationshipKind)}
+                        onChange={(e) =>
+                          setLinkRelKind(e.target.value as RelationshipKind)
+                        }
                         aria-label="Relationship kind"
                       >
                         <option value="ally">Ally</option>
@@ -760,17 +807,17 @@ export function RelationshipWebModal({
           <div className={styles.legendItem}>
             <strong>Relationships:</strong>
           </div>
-          {(Object.entries(RELATIONSHIP_LABELS) as [RelationshipKind, string][]).map(
-            ([kind, label]) => (
-              <div key={kind} className={styles.legendItem}>
-                <span
-                  className={styles.legendDot}
-                  style={{ backgroundColor: RELATIONSHIP_COLORS[kind] }}
-                />
-                <span>{label}</span>
-              </div>
-            ),
-          )}
+          {(
+            Object.entries(RELATIONSHIP_LABELS) as [RelationshipKind, string][]
+          ).map(([kind, label]) => (
+            <div key={kind} className={styles.legendItem}>
+              <span
+                className={styles.legendDot}
+                style={{ backgroundColor: RELATIONSHIP_COLORS[kind] }}
+              />
+              <span>{label}</span>
+            </div>
+          ))}
         </footer>
       </div>
     </div>

@@ -292,11 +292,11 @@ export function generateSessionSpine(
     steps.push({
       id: generateId(),
       order: order++,
-      kind: 'handout',
+      kind: featuredHandout ? 'handout' : 'choice',
       track: 'main',
       title: handoutTitle,
       durationMinutes: Math.max(15, handoutDuration),
-      visibility: 'shared',
+      visibility: featuredHandout ? 'shared' : 'dm-only',
       objectId: featuredHandout?.id ?? featuredClue?.id,
       body: handoutBody,
     });

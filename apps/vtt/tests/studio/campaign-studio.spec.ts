@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
  *
  * Visual baselines are OPT-IN: `STUDIO_VISUAL=1`. Baselines are
  * platform-suffixed by Playwright (-win32 / -linux), none are committed yet,
- * and CI does not run this suite, so they are skipped by default to avoid
+ * so visual tests are skipped by default to avoid
  * red runs from font/rendering differences. To create or refresh them:
  *   STUDIO_VISUAL=1 npx playwright test -c playwright.studio.config.ts --update-snapshots
  */
@@ -28,6 +28,7 @@ const EXAMPLE_CAMPAIGNS = [
   'Crown of Cinders',
   'Lanterns of Mourningfen',
   'Stars Below Kharad',
+  'Tides of Betrayal',
 ];
 
 // Demo routes need no backend, but the shell still asks for the server campaign
@@ -110,21 +111,25 @@ test.describe('Campaign Studio demo routes', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   });
 
-  test('planned capabilities show a notice that changes no data', async ({
+  test('example settings explain read-only access and prevent changes', async ({
     page,
   }) => {
     await page.goto(`${BASE}/sessions`);
     await rail(page).getByRole('button', { name: 'Settings' }).click();
-    const notice = page.getByRole('status').filter({ hasText: 'Planned:' });
-    await expect(notice).toBeVisible();
-    await expect(notice).toContainText('No data changed.');
-    await page
-      .getByRole('button', { name: 'Dismiss capability notice' })
-      .click();
-    await expect(notice).toBeHidden();
+    const dialog = page.getByRole('dialog', { name: 'Campaign Settings' });
+    await expect(dialog.getByRole('status')).toContainText('read-only');
+    await expect(
+      dialog.getByRole('textbox', { name: 'Campaign name' }),
+    ).toBeDisabled();
+    await expect(
+      dialog.getByRole('button', { name: 'Save Changes' }),
+    ).toHaveCount(0);
+    await expect(dialog.getByText('Backup and recovery')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close settings' }).click();
+    await expect(dialog).toBeHidden();
   });
 
-  test('campaign switcher lists all four example campaigns', async ({
+  test('campaign switcher lists all five example campaigns', async ({
     page,
   }) => {
     await page.goto(`${BASE}/sessions`);

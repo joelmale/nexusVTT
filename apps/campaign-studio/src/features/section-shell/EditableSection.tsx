@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -29,6 +30,7 @@ import type {
 } from './bundleStore';
 import { ConflictDialog } from './ConflictDialog';
 import { EditableCommitContext } from './EditableCommitContext';
+import { DraftRecovery } from './DraftRecovery';
 import { diffDraft } from './draftUtils';
 import styles from './EditableSection.module.css';
 import { RemoveItemButton } from './RemoveItemButton';
@@ -122,6 +124,7 @@ interface EditableSectionProps {
  * after the component moved to another id or unmounted.
  */
 interface Session {
+  cached?: Draft;
   kind: EditableKind;
   id: string;
   store: BundleStore;
@@ -135,8 +138,6 @@ interface Session {
   pending: boolean;
   paused: boolean;
   failed: boolean;
-  lastPatch: Draft;
-  lastSentDraft: Draft;
 }
 
 function hasKeys(patch: Draft): boolean {
@@ -171,6 +172,8 @@ export function EditableSection({
   onTogglePin,
 }: EditableSectionProps) {
   const { bundle, store } = useSectionBundle();
+  const recoverable = useContext(DraftRecovery);
+  const draftKey = JSON.stringify([bundle.campaignId, kind, id]);
   const contextPlayerView = usePlayerView();
   const [playerView, setPlayerView] = useState(contextPlayerView.isPlayerView);
   const [editing, setEditing] = useState(false);
@@ -178,6 +181,7 @@ export function EditableSection({
   const [draft, setDraftState] = useState<Draft>(initialDraft);
   const [state, setState] = useState<SaveState>('idle');
   const [error, setError] = useState<string>();
+  const [recovering, setRecovering] = useState(false);
   const [dirty, setDirty] = useState(false);
   /** The rejected patch while a conflict is unresolved. */
   const [conflictPatch, setConflictPatch] = useState<Draft>();
@@ -192,13 +196,11 @@ export function EditableSection({
 
   const updatePlayerView = useCallback(
     (action: boolean | ((prev: boolean) => boolean)) => {
-      setPlayerView((prev) => {
-        const next = typeof action === 'function' ? action(prev) : action;
-        contextPlayerView.setPlayerView(next);
-        return next;
-      });
+      const next = typeof action === 'function' ? action(playerView) : action;
+      setPlayerView(next);
+      contextPlayerView.setPlayerView(next);
     },
-    [contextPlayerView],
+    [contextPlayerView, playerView],
   );
 
   const live = (session: Session) => sessionRef.current === session;
@@ -210,11 +212,11 @@ export function EditableSection({
   const attempt = (session: Session, override?: Draft): Promise<void> => {
     const patch = override ?? pendingPatch(session);
     if (!hasKeys(patch)) return Promise.resolve();
-    const sent = override ? session.lastSentDraft : session.draft;
-    session.lastPatch = patch;
-    session.lastSentDraft = sent;
+    const sent = session.draft;
+    const changedFields = diffDraft(sent, session.savedBase ?? session.initial);
     session.failed = false;
     if (live(session)) {
+      setRecovering(false);
       setState('saving');
       setError(undefined);
     }
@@ -235,13 +237,21 @@ export function EditableSection({
       session.inFlight = null;
       if (result.ok) {
         session.savedBase = sent;
+        if (
+          !hasKeys(pendingPatch(session)) &&
+          recoverable?.get(draftKey) === session.cached
+        )
+          recoverable?.delete(draftKey);
         if (live(session)) setState('saved');
       } else if (result.conflict) {
         session.failed = true;
         session.paused = true;
         session.pending = false;
         if (live(session)) {
-          setConflictPatch(patch);
+          setConflictPatch({
+            ...changedFields,
+            ...diffDraft(session.draft, session.savedBase ?? session.initial),
+          });
           setState('conflict');
         }
       } else {
@@ -300,21 +310,40 @@ export function EditableSection({
       pending: false,
       paused: false,
       failed: false,
-      lastPatch: {},
-      lastSentDraft: initialDraft,
     };
     sessionRef.current = session;
-    setEditing(false);
-    setState('idle');
+    const recovered =
+      store.editable && !contextPlayerView.isPlayerView
+        ? recoverable?.get(draftKey)
+        : undefined;
+    session.cached = recovered;
+    if (recovered) {
+      session.draft = { ...initialDraft, ...recovered };
+      session.paused = true;
+    }
+    setDraftState(session.draft);
+    setEditing(!!recovered);
+    setState(recovered ? 'conflict' : 'idle');
+    setRecovering(!!recovered);
+    setConflictPatch(recovered);
     setError(undefined);
-    setDirty(false);
+    setDirty(!!recovered);
     return () => {
       session.pending = false;
+      const unsaved = diffDraft(
+        session.draft,
+        session.savedBase ?? session.initial,
+      );
+      if (hasKeys(unsaved)) {
+        session.cached = unsaved;
+        recoverable?.set(draftKey, unsaved);
+      }
       void flush(session);
+      sessionRef.current = null;
     };
     // Only an entity switch or unmount ends a session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [kind, id]);
+  }, [draftKey]);
 
   useEffect(() => {
     const session = sessionRef.current;
@@ -327,7 +356,10 @@ export function EditableSection({
       // own save coming back). Keep only the fields this user has changed and
       // take the rest from the new version, so a later save cannot write
       // stale values back over someone else's edit.
-      const local = diffDraft(session.draft, session.savedBase ?? session.initial);
+      const local = diffDraft(
+        session.draft,
+        session.savedBase ?? session.initial,
+      );
       session.initialKey = key;
       session.savedBase = null;
       session.initial = initialDraft;
@@ -389,6 +421,7 @@ export function EditableSection({
   const done = async () => {
     const session = sessionRef.current;
     if (!session) return;
+    session.failed = false;
     const clean = await flush(session);
     if (clean && live(session)) {
       setEditing(false);
@@ -397,8 +430,12 @@ export function EditableSection({
   };
 
   const reloadLatest = useCallback(async () => {
-    await store.reload();
     const session = sessionRef.current;
+    await store.reload();
+    if (!session || !live(session)) return;
+    recoverable?.delete(draftKey);
+    session.draft = session.initial;
+    setDraftState(session.initial);
     if (session) {
       session.paused = false;
       session.failed = false;
@@ -410,16 +447,31 @@ export function EditableSection({
     setError(undefined);
     setDirty(false);
     setConflictPatch(undefined);
-  }, [store]);
+  }, [store, draftKey, recoverable]);
 
   // The store already refetched the authoritative object on conflict, so
   // re-sending the same patch now carries the fresh revision.
-  const keepMine = () => {
+  const keepMine = (selected: Draft) => {
     const session = sessionRef.current;
     if (!session) return;
     session.paused = false;
     setConflictPatch(undefined);
-    void attempt(session, session.lastPatch);
+    if (!hasKeys(selected)) {
+      void reloadLatest();
+      return;
+    }
+    const next = { ...session.draft };
+    for (const key of Object.keys(conflictPatch ?? {})) {
+      if (!(key in selected)) next[key] = session.initial[key];
+    }
+    session.draft = next;
+    setDraftState(next);
+    const patch = session.toPatch(next, session.initial);
+    if (!hasKeys(patch)) {
+      void reloadLatest();
+      return;
+    }
+    void attempt(session, patch);
   };
 
   const saveOnBlur = () => {
@@ -450,118 +502,141 @@ export function EditableSection({
 
   return (
     <PlayerViewContext.Provider value={playerViewValue}>
-    <article aria-labelledby={headingId} className={styles.editable}>
-      <header className={styles.header}>
-        <h2 id={headingId}>
-          {playerView && playerHeading !== undefined ? playerHeading : heading}
-        </h2>
-        {playerView && playerHeaderExtras !== undefined
-          ? playerHeaderExtras
-          : headerExtras}
-        <div className={styles.actions}>
-          {editing && status ? (
-            <span className={styles.status} role="status">
-              {status}
-            </span>
-          ) : null}
-          {allowPlayerView && !editing ? <PlayerViewToggle /> : null}
-          {handleTogglePin && !playerView && !editing ? (
-            <button
-              aria-label={isPinned ? 'Unpin' : 'Pin'}
-              aria-pressed={isPinned}
-              className={styles.pinButton}
-              onClick={handleTogglePin}
-              title={isPinned ? 'Unpin' : 'Pin'}
-              type="button"
-            >
-              <Pin size={14} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-              <span>{isPinned ? 'Unpin' : 'Pin'}</span>
-            </button>
-          ) : null}
-          {!playerView && !editing ? (
-            <button
-              aria-label="View revision history"
-              onClick={() => setHistoryOpen(true)}
-              title="View revision history"
-              type="button"
-            >
-              <History size={14} style={{ verticalAlign: 'middle', marginRight: '4px' }} />
-              <span>History</span>
-            </button>
-          ) : null}
-          {!playerView ? headerActions : null}
-          {listPath && !playerView ? (
-            <RemoveItemButton
-              id={id}
-              kind={kind}
-              label={typeof heading === 'string' ? heading : 'this item'}
-              listPath={listPath}
-            />
-          ) : null}
-          {store.editable && !playerView ? (
-            editing ? (
-              <button onClick={() => void done()} type="button">
-                Done
+      <article aria-labelledby={headingId} className={styles.editable}>
+        <header className={styles.header}>
+          <h2 id={headingId}>
+            {playerView && playerHeading !== undefined
+              ? playerHeading
+              : heading}
+          </h2>
+          {playerView && playerHeaderExtras !== undefined
+            ? playerHeaderExtras
+            : headerExtras}
+          <div className={styles.actions}>
+            {editing && status ? (
+              <span className={styles.status} role="status">
+                {status}
+              </span>
+            ) : null}
+            {allowPlayerView && !editing ? <PlayerViewToggle /> : null}
+            {handleTogglePin && !playerView && !editing ? (
+              <button
+                aria-label={isPinned ? 'Unpin' : 'Pin'}
+                aria-pressed={isPinned}
+                className={styles.pinButton}
+                onClick={handleTogglePin}
+                title={isPinned ? 'Unpin' : 'Pin'}
+                type="button"
+              >
+                <Pin
+                  size={14}
+                  style={{ verticalAlign: 'middle', marginRight: '4px' }}
+                />
+                <span>{isPinned ? 'Unpin' : 'Pin'}</span>
               </button>
-            ) : (
-              <button onClick={startEditing} type="button">
-                Edit
+            ) : null}
+            {!playerView && !editing ? (
+              <button
+                aria-label="View revision history"
+                onClick={() => setHistoryOpen(true)}
+                title="View revision history"
+                type="button"
+              >
+                <History
+                  size={14}
+                  style={{ verticalAlign: 'middle', marginRight: '4px' }}
+                />
+                <span>History</span>
               </button>
-            )
-          ) : null}
-        </div>
-      </header>
-      <SaveBanner error={error} state={state === 'error' ? state : 'idle'} />
-      {state === 'conflict' ? (
-        <ConflictDialog
-          latest={initialDraft}
-          mine={conflictPatch ?? {}}
-          onKeepMine={keepMine}
-          onReload={() => void reloadLatest()}
-        />
-      ) : null}
-      {playerView ? (
-        <PlayerViewBanner onExit={() => setPlayerView(false)} />
-      ) : null}
-      {editing ? (
-        <EditableCommitContext.Provider value={commit}>
-          <form
-            aria-label="Edit form"
-            className={styles.form}
-            onBlur={saveOnBlur}
-            onChange={(event) => {
-              // Selects and toggles commit on change; they keep focus after.
-              const target = event.target as HTMLElement;
-              if (
-                target instanceof HTMLSelectElement ||
-                (target instanceof HTMLInputElement &&
-                  (target.type === 'checkbox' || target.type === 'radio'))
-              ) {
-                commit();
+            ) : null}
+            {!playerView ? headerActions : null}
+            {listPath && !playerView ? (
+              <RemoveItemButton
+                id={id}
+                kind={kind}
+                label={typeof heading === 'string' ? heading : 'this item'}
+                listPath={listPath}
+              />
+            ) : null}
+            {store.editable && !playerView ? (
+              editing ? (
+                <button onClick={() => void done()} type="button">
+                  Done
+                </button>
+              ) : (
+                <button onClick={startEditing} type="button">
+                  Edit
+                </button>
+              )
+            ) : null}
+          </div>
+        </header>
+        <SaveBanner error={error} state={state === 'error' ? state : 'idle'} />
+        {!playerView && state === 'error' && (
+          <p>
+            Keep this tab open until the save succeeds.{' '}
+            <a
+              download="private-draft.json"
+              href={
+                'data:application/json;charset=utf-8,' +
+                encodeURIComponent(JSON.stringify(draft, null, 2))
               }
-            }}
-            onSubmit={(event) => {
-              event.preventDefault();
-              saveOnBlur();
-            }}
-          >
-            {renderForm(draft, setDraft)}
-          </form>
-        </EditableCommitContext.Provider>
-      ) : (
-        children
-      )}
-      <RevisionHistoryModal
-        currentDraft={draft}
-        isOpen={historyOpen}
-        kind={kind}
-        objectId={id}
-        onClose={() => setHistoryOpen(false)}
-        onRestore={(restored) => {
-          setDraft(restored);
-        }}
-        title={typeof heading === 'string' ? heading : 'this item'}
-      />
+            >
+              Download private draft for manual recovery
+            </a>
+          </p>
+        )}
+        {!playerView && state === 'conflict' ? (
+          <ConflictDialog
+            recovering={recovering}
+            latest={initialDraft}
+            mine={conflictPatch ?? {}}
+            onKeepMine={keepMine}
+            onReload={() => void reloadLatest()}
+          />
+        ) : null}
+        {playerView ? (
+          <PlayerViewBanner onExit={() => updatePlayerView(false)} />
+        ) : null}
+        {editing ? (
+          <EditableCommitContext.Provider value={commit}>
+            <form
+              aria-label="Edit form"
+              className={styles.form}
+              onBlur={saveOnBlur}
+              onChange={(event) => {
+                // Selects and toggles commit on change; they keep focus after.
+                const target = event.target as HTMLElement;
+                if (
+                  target instanceof HTMLSelectElement ||
+                  (target instanceof HTMLInputElement &&
+                    (target.type === 'checkbox' || target.type === 'radio'))
+                ) {
+                  commit();
+                }
+              }}
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveOnBlur();
+              }}
+            >
+              {renderForm(draft, setDraft)}
+            </form>
+          </EditableCommitContext.Provider>
+        ) : (
+          children
+        )}
+        <RevisionHistoryModal
+          currentDraft={draft}
+          isOpen={historyOpen}
+          kind={kind}
+          objectId={id}
+          onClose={() => setHistoryOpen(false)}
+          onRestore={(restored) => {
+            setDraft(restored);
+          }}
+          title={typeof heading === 'string' ? heading : 'this item'}
+        />
       </article>
     </PlayerViewContext.Provider>
   );
