@@ -18,6 +18,7 @@ const SLUGS = [
   'lanterns-of-mourningfen',
   'stars-below-kharad',
   'tides-of-betrayal',
+  'silent-night-deadly-audit',
 ];
 
 function bundleOf(slug: string): CampaignFixtureBundle {

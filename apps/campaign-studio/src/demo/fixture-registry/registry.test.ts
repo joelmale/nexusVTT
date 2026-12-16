@@ -16,6 +16,7 @@ const SLUGS = [
   'lanterns-of-mourningfen',
   'stars-below-kharad',
   'tides-of-betrayal',
+  'silent-night-deadly-audit',
 ];
 
 describe('fixture registry', () => {
@@ -85,6 +86,7 @@ describe('fixture registry', () => {
       'lanterns-of-mourningfen',
       'stars-below-kharad',
       'tides-of-betrayal',
+      'silent-night-deadly-audit',
     ]);
     expect(getFixtureBundle('crown-of-cinders', 'production')).toBeDefined();
     expect(getFixtureBundle('crown-of-cinders', 'development')).toBeDefined();

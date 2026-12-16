@@ -1,5 +1,7 @@
 import { campaign as ashesCampaign } from '../ashes-of-veyra/campaign';
 import { sessions as ashesSessions } from '../ashes-of-veyra/sessions';
+import { sndaCampaign } from '../silent-night-deadly-audit/campaign';
+import { sndaSessions } from '../silent-night-deadly-audit/sessions';
 import { tidesCampaign } from '../tides-of-betrayal/campaign';
 import { tidesSessions } from '../tides-of-betrayal/sessions';
 import type {
@@ -794,6 +796,28 @@ export const campaignCatalog: CampaignCatalogEntry[] = [
     playerCharacters: tidesCampaign.playerCharacters,
     selectedSessionId: tidesCampaign.currentSessionId,
     showcaseSessions: tidesSessions.slice(0, 3),
+    fixtureSource: 'catalog',
+  },
+  {
+    slug: 'silent-night-deadly-audit',
+    campaign: {
+      id: sndaCampaign.id,
+      name: sndaCampaign.title,
+      description:
+        'A tongue-in-cheek three-session Christmas adventure for 3–4 level 5 heroes: rescue Santa, settle an elf union strike, and stop Krampus’s hostile takeover.',
+      createdAt: '2026-12-16T12:00:00.000Z',
+      updatedAt: '2026-12-16T12:00:00.000Z',
+    },
+    subtitle: sndaCampaign.subtitle,
+    premise: sndaCampaign.premise,
+    ruleset: 'D&D 5e',
+    edition: '2014/2024 compatible',
+    lifecycle: 'active',
+    tier: 'tier-2',
+    tags: ['Holiday satire', 'Three-shot', 'Level 5'],
+    playerCharacters: sndaCampaign.playerCharacters,
+    selectedSessionId: sndaCampaign.currentSessionId,
+    showcaseSessions: sndaSessions,
     fixtureSource: 'catalog',
   },
 ];

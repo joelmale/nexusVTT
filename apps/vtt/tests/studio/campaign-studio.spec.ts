@@ -29,6 +29,7 @@ const EXAMPLE_CAMPAIGNS = [
   'Lanterns of Mourningfen',
   'Stars Below Kharad',
   'Tides of Betrayal',
+  'Silent Night, Deadly Audit',
 ];
 
 // Demo routes need no backend, but the shell still asks for the server campaign
@@ -129,7 +130,7 @@ test.describe('Campaign Studio demo routes', () => {
     await expect(dialog).toBeHidden();
   });
 
-  test('campaign switcher lists all five example campaigns', async ({
+  test('campaign switcher lists all six example campaigns', async ({
     page,
   }) => {
     await page.goto(`${BASE}/sessions`);

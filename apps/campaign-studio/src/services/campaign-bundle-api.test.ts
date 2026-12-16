@@ -1430,6 +1430,7 @@ describe('seedFromFixture', () => {
     'lanterns-of-mourningfen',
     'stars-below-kharad',
     'tides-of-betrayal',
+    'silent-night-deadly-audit',
   ])('full clone of %s', (slug) => {
     const byKind = (kind: string) =>
       [...server.objects.values()].filter((object) => object.kind === kind);
