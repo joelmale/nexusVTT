@@ -31,6 +31,7 @@ const sidebars: SidebarsConfig = {
       label: 'Plans and decision records',
       collapsed: true,
       items: [
+        'dm-reference-library',
         'upgrade-plan',
         'goldset-review',
         'codex-task-runner',

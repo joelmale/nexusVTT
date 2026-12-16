@@ -6,6 +6,10 @@ title: Nexus Codex
 
 # NexusCodex Developer Documentation
 
+The [DM reference library implementation plan](./dm-reference-library.md)
+sets the next delivery priority and describes how to preserve digitization
+while making original PDFs usable independently.
+
 Welcome to the comprehensive developer documentation for NexusCodex, a document library microservice system for Virtual Tabletop (VTT) applications.
 
 ## Overview
