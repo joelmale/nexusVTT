@@ -22,6 +22,16 @@ describe('handoutFeedStore', () => {
     expect(state.spotlightId).toBe('cmd-1');
   });
 
+  it('opens reviewed text without an owner asset URL', () => {
+    recordRevealedHandout({
+      commandId: 'shared',
+      publicText: 'Two crates at dawn.',
+    });
+    const state = useHandoutFeedStore.getState();
+    expect(state.spotlightId).toBe('shared');
+    expect(state.handouts[0].publicText).toBe('Two crates at dawn.');
+  });
+
   it('keeps title-only handouts out of the spotlight', () => {
     recordRevealedHandout({ commandId: 'cmd-2', title: 'Letter' });
     expect(useHandoutFeedStore.getState().spotlightId).toBeNull();

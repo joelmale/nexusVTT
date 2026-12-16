@@ -44,6 +44,7 @@ async function broadcastRevealHandout(
   command: ReturnType<typeof domainCommandSchema.parse>,
   duplicate: boolean | undefined,
   resolveHandoutUrl: HandoutUrlResolver,
+  publicText?: string,
 ): Promise<void> {
   if (
     !getSocketManager ||
@@ -70,6 +71,8 @@ async function broadcastRevealHandout(
       stepId: command.payload.stepId,
       title: command.payload.title,
       ...(url ? { url } : {}),
+      // Text belongs to the pinned player step, even when a co-DM owns the file.
+      ...(publicText && (!url || /\.txt$/i.test(url)) ? { publicText } : {}),
     },
     timestamp: Date.now(),
   });
@@ -81,12 +84,15 @@ export function registerCampaignActorRoutes(
   getSocketManager?: SocketManagerProvider,
   resolveHandoutUrl: HandoutUrlResolver = createHandoutUrlResolver(),
 ): void {
-  async function checkReveal(
+  async function reviewReveal(
     command: ReturnType<typeof domainCommandSchema.parse>,
+    isDm: boolean,
     room?: string,
-  ) {
+  ): Promise<{ publicText?: string } | null> {
     const payload = command.payload;
-    if (payload.type !== 'RevealHandout' || !payload.stepId) return true;
+    if (payload.type !== 'RevealHandout') return {};
+    if (!isDm) return null;
+    if (!payload.stepId) return {};
     const active =
       (await db.campaignPrep.getActiveSessionPlanActivation(
         command.campaignId,
@@ -98,13 +104,15 @@ export function registerCampaignActorRoutes(
           )
         : null);
     const step = active?.plan.steps.find((item) => item.id === payload.stepId);
-    return (
-      step?.type === 'share-handout' &&
-      step.visibility === 'players' &&
-      !!step.publicText?.trim() &&
-      step.assetRef.assetId === payload.assetRef.assetId &&
-      step.title === payload.title
-    );
+    if (
+      step?.type !== 'share-handout' ||
+      step.visibility !== 'players' ||
+      !step.publicText?.trim() ||
+      step.assetRef.assetId !== payload.assetRef.assetId ||
+      step.title !== payload.title
+    )
+      return null;
+    return { publicText: step.publicText };
   }
 
   async function authorize(
@@ -291,14 +299,12 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
-      if (
-        command.payload.type === 'RevealHandout' &&
-        (!access.isDm ||
-          !(await checkReveal(
-            command,
-            requestRoomId(req.headers['x-room-id']),
-          )))
-      ) {
+      const reviewed = await reviewReveal(
+        command,
+        access.isDm,
+        requestRoomId(req.headers['x-room-id']),
+      );
+      if (!reviewed) {
         return res
           .status(403)
           .json({ error: 'Review and republish the handout before sharing.' });
@@ -324,6 +330,7 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        reviewed.publicText,
       );
 
       invalidateCampaignActors(
@@ -371,14 +378,12 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
-      if (
-        command.payload.type === 'RevealHandout' &&
-        (!access.isDm ||
-          !(await checkReveal(
-            command,
-            requestRoomId(req.headers['x-room-id']),
-          )))
-      ) {
+      const reviewed = await reviewReveal(
+        command,
+        access.isDm,
+        requestRoomId(req.headers['x-room-id']),
+      );
+      if (!reviewed) {
         return res
           .status(403)
           .json({ error: 'Review and republish the handout before sharing.' });
@@ -403,6 +408,7 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        reviewed.publicText,
       );
 
       invalidateCampaignActors(
