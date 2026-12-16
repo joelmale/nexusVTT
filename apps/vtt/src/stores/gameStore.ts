@@ -517,7 +517,7 @@ export const useGameStore = create<GameStore>()(
        * Reset to welcome screen
        *
        * With URL-based routing, we use window.location to navigate to the
-       * dashboard for authenticated users or the lobby for guests.
+       * campaign home for authenticated users or the lobby for guests.
        */
       resetToWelcome: () => {
         console.log('🔄 Resetting to welcome screen');
@@ -548,7 +548,7 @@ export const useGameStore = create<GameStore>()(
         sessionPersistenceService.clearSession(); // Only clear session, not game state
 
         // Navigate using window.location for full reset
-        window.location.href = shouldPreserveUser ? '/dashboard' : '/lobby';
+        window.location.href = shouldPreserveUser ? '/campaign-home' : '/lobby';
       },
 
       // Character Management Actions — extracted to

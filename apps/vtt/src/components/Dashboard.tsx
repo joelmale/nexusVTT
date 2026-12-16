@@ -444,6 +444,12 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
     <>
       {view === 'campaign-home' ? (
         <CampaignHome
+          heroes={heroes}
+          onCreateCharacter={handleCreateCharacter}
+          onPlayAs={handlePlayAs}
+          onDeleteHero={handleDeleteCharacter}
+          onRenameTable={setRenamingTable}
+          onDeleteTable={handleDeleteCampaign}
           userName={user.displayName || user.name || 'Traveler'}
           tables={[...runs, ...joined]}
           lastTable={summary?.lastTable}

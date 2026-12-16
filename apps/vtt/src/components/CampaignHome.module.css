@@ -138,7 +138,7 @@
 }
 
 .join input,
-.content button {
+.content button:global(.unstyled) {
   min-height: 2.75rem;
   padding: 0.45rem 0.8rem;
   border-radius: var(--radius-lg);
@@ -155,17 +155,17 @@
   color: var(--slate-400);
 }
 
-.content button {
+.content button:global(.unstyled) {
   background: var(--amber-300);
   color: var(--slate-900);
   font-weight: var(--font-semibold);
 }
 
-.content button:hover:not(:disabled) {
+.content button:global(.unstyled):hover:not(:disabled) {
   background: var(--amber-200);
 }
 
-.content button:disabled {
+.content button:global(.unstyled):disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }

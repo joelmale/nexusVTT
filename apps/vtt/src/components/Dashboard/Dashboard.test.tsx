@@ -208,7 +208,7 @@ describe('Campaign Home', () => {
       name: 'Campaign Home table of contents',
     });
     expect(
-      within(nav).getByRole('link', { name: 'Dashboard' }),
+      within(nav).getByRole('link', { name: 'Classic dashboard' }),
     ).toHaveAttribute('href', '/dashboard');
     expect(
       within(nav).getByRole('link', { name: 'Host a game' }),
@@ -219,6 +219,19 @@ describe('Campaign Home', () => {
     await waitFor(() =>
       expect(navigate).toHaveBeenCalledWith('/lobby/game/ABCD'),
     );
+  });
+
+  it('offers campaign management to owners and joins as a saved hero', async () => {
+    mockFetch(fullSummary);
+    render(<MemoryRouter><Dashboard view="campaign-home" /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: `More actions for ${runStrahd.name}` }));
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: `More actions for ${joinedOpen.name}` })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Campaign Studio' })).toHaveAttribute('href');
+    expect(screen.getByRole('link', { name: 'Character Forge' })).toHaveAttribute('href');
+    fireEvent.click(screen.getByRole('button', { name: /Play as Brienne/ }));
+    expect(await screen.findByRole('dialog')).toBeVisible();
   });
 
   it('opens hero selection for a room code entered from Campaign Home', async () => {
