@@ -1,11 +1,24 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import {
+  getCampaignStudioUrl,
+  getCharacterForgeUrl,
+} from '@/utils/productUrls';
+import { OverflowMenu } from './Dashboard/atoms/OverflowMenu';
+import { HeroSection } from './Dashboard/organisms/HeroSection';
+import type { CharacterRecord } from './Dashboard/types';
 import { getTableAction } from './Dashboard/tableAction';
 import type { LastTable, TableRecord } from './Dashboard/types';
 import styles from './CampaignHome.module.css';
 
 interface CampaignHomeProps {
+  heroes: CharacterRecord[];
+  onCreateCharacter: () => void;
+  onPlayAs: (hero: CharacterRecord) => void;
+  onDeleteHero: (hero: CharacterRecord) => void;
+  onRenameTable: (table: TableRecord) => void;
+  onDeleteTable: (table: TableRecord) => void;
   userName: string;
   tables: TableRecord[];
   lastTable?: LastTable;
@@ -18,6 +31,12 @@ interface CampaignHomeProps {
 }
 
 export function CampaignHome({
+  heroes,
+  onCreateCharacter,
+  onPlayAs,
+  onDeleteHero,
+  onRenameTable,
+  onDeleteTable,
   userName,
   tables,
   lastTable,
@@ -71,6 +90,19 @@ export function CampaignHome({
         >
           {action.label}
         </button>
+        {table.role === 'dm' && (
+          <OverflowMenu
+            label={`More actions for ${table.name}`}
+            items={[
+              { label: 'Rename', onSelect: () => onRenameTable(table) },
+              {
+                label: 'Delete',
+                danger: true,
+                onSelect: () => onDeleteTable(table),
+              },
+            ]}
+          />
+        )}
       </article>
     );
   };
@@ -101,7 +133,10 @@ export function CampaignHome({
             Join a game
           </a>
           <Link to="/lobby?mode=host">Host a game</Link>
-          <Link to="/dashboard">Dashboard</Link>
+          <a href="#characters">My characters</a>
+          <a href={getCampaignStudioUrl()}>Campaign Studio</a>
+          <a href={getCharacterForgeUrl()}>Character Forge</a>
+          <Link to="/dashboard">Classic dashboard</Link>
         </nav>
         <main className={styles.content}>
           <div className={styles.title}>
@@ -197,6 +232,29 @@ export function CampaignHome({
               {joinError && <p role="alert">{joinError}</p>}
             </section>
           </div>
+          {!loading && !loadFailed && (
+            <div id="characters">
+              {heroes.length > 0 && (
+                <button
+                  type="button"
+                  className="unstyled"
+                  onClick={onCreateCharacter}
+                >
+                  New Character
+                </button>
+              )}
+              <HeroSection
+                heroes={heroes}
+                tableNameFor={(hero) =>
+                  tables.find((table) => table.id === hero.boundCampaignId)
+                    ?.name
+                }
+                onCreateCharacter={onCreateCharacter}
+                onPlayAs={onPlayAs}
+                onDelete={onDeleteHero}
+              />
+            </div>
+          )}
         </main>
       </div>
     </div>

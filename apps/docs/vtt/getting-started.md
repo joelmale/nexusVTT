@@ -66,4 +66,4 @@ Once the application is running, you can open your browser to the frontend URL (
 
 ### Returning to a saved table
 
-Sign in to open Campaign Home at `/campaign-home`. Use **My tables** to resume your most recent table or open another saved table. The table of contents also includes a **Dashboard** link for managing your campaigns and characters.
+Sign in to open Campaign Home at `/campaign-home`. Use **My tables** to resume your most recent table or open another saved table. Use the actions menu on a table you own to rename or delete it. Under **My characters**, create a hero, choose **Play as** to join with that character, or retire a hero. The navigation links open Campaign Studio and Character Forge. Leaving a table while signed in returns you to Campaign Home.
