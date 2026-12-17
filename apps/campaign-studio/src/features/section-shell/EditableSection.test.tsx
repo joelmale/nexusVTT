@@ -250,6 +250,37 @@ describe('EditableSection', () => {
     expect(updateItem).toHaveBeenCalledTimes(1);
   });
 
+  it('renders the status live region outside the header action bar while editing', async () => {
+    let resolve!: (result: SaveResult) => void;
+    const updateItem = vi.fn(
+      () => new Promise<SaveResult>((r) => (resolve = r)),
+    );
+    const { user } = renderInSection(<Section />, {
+      store: editableStore(updateItem),
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    const article = screen.getByRole('article', { name: 'Captain Serin' });
+    const status = within(article).getByRole('status');
+    const header = article.querySelector('header');
+    expect(header).not.toBeNull();
+    expect(header?.contains(status)).toBe(false);
+    expect(status).toHaveTextContent('');
+
+    const input = screen.getByLabelText('Name');
+    await user.type(input, '!');
+    expect(status).toHaveTextContent('Unsaved changes');
+
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(status).toHaveTextContent('Saving…');
+
+    resolve({ ok: true });
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Edit' })).toBeVisible(),
+    );
+    expect(within(article).queryByRole('status')).toBeNull();
+  });
+
   it('renders headerActions next to Edit', () => {
     renderInSection(
       <EditableSection

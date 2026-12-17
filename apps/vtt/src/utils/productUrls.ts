@@ -25,12 +25,12 @@ const resolveProductUrl = (
     : baseUrl.toString();
 };
 
-export const getCampaignStudioUrl = (): string =>
+export const getCampaignStudioUrl = (campaignId?: string): string =>
   resolveProductUrl(
     import.meta.env.VITE_CODEX_DM_URL ||
       import.meta.env.VITE_CODEX_URL ||
       (import.meta.env.DEV ? 'http://localhost:3003' : '/codex-dm/'),
-    '',
+    campaignId ? `campaigns/${encodeURIComponent(campaignId)}/overview` : '',
     '/codex-dm/',
   );
 

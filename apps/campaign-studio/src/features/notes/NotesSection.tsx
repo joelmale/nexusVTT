@@ -57,7 +57,8 @@ function NoteRowContent({ row }: { row: NoteRow }) {
 
 function NoteDetail({ note }: { note: CampaignNote }) {
   const { bundle } = useSectionBundle();
-  const characters = bundle.catalog.playerCharacters ?? [];
+  const characters =
+    bundle.campaign.playerCharacters ?? bundle.catalog.playerCharacters ?? [];
   const draft = useMemo(() => noteToDraft(note), [note]);
   const shared = isShared(note);
 
@@ -169,9 +170,12 @@ function NoteDetail({ note }: { note: CampaignNote }) {
       <p className={styles.meta}>{anchorLabel(bundle, note.anchor)}</p>
       {shared ? (
         <p className={styles.sharedNote} role="note">
-          <strong>Shared with players.</strong>{' '}
-          {audienceSummary(note.audience, characters)}. This note is visible to
-          players as a handout.
+          <strong>{audienceSummary(note.audience, characters)}.</strong>{' '}
+          {note.audience === 'all'
+            ? note.body.trim()
+              ? 'The table owner can reveal this handout during play.'
+              : 'Add text before preparing a handout.'
+            : 'Selected characters only. This note is excluded from table-wide reveals.'}
         </p>
       ) : null}
       {note.body.trim() ? (

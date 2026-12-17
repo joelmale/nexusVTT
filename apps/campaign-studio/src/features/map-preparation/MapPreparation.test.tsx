@@ -328,4 +328,49 @@ describe('MapPreparation', () => {
     expect(onCreateLocation).toHaveBeenCalledWith('Rusty Anchor Tavern');
     expect(screen.getByText('Rusty Anchor Tavern')).toBeInTheDocument();
   });
+
+  it('renders grid and fog preview overlays reflecting hex grid and fogPreset settings (CSA-35)', () => {
+    const first = render(
+      <MemoryRouter>
+        <MapPreparation
+          model={{
+            ...model,
+            grid: {
+              enabled: true,
+              type: 'hex',
+              size: 80,
+              offsetX: 12,
+              offsetY: -6,
+              snapToGrid: true,
+            },
+            fogPreset: 'full',
+          }}
+          onCapability={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+
+    const gridOverlay = screen.getByTestId('map-grid-overlay');
+    expect(gridOverlay).toHaveAttribute('data-grid-type', 'hex');
+    expect(gridOverlay).toHaveAttribute('data-grid-size', '80');
+    const fogOverlay = screen.getByTestId('map-fog-overlay');
+    expect(fogOverlay).toHaveAttribute('data-fog-preset', 'full');
+
+    first.unmount();
+
+    render(
+      <MemoryRouter>
+        <MapPreparation
+          model={{
+            ...model,
+            grid: { enabled: false, type: 'square', size: 100, snapToGrid: true },
+            fogPreset: 'clear',
+          }}
+          onCapability={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByTestId('map-grid-overlay')).toBeNull();
+    expect(screen.queryByTestId('map-fog-overlay')).toBeNull();
+  });
 });

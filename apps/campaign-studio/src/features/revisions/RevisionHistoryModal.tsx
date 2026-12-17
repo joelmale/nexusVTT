@@ -24,6 +24,9 @@ export interface RevisionHistoryModalProps {
   title: string;
   currentDraft: Record<string, unknown>;
   onRestore?: (restoredSnapshot: Record<string, unknown>) => void;
+  onCommitRestore?: (
+    restoredSnapshot: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 export function RevisionHistoryModal({
@@ -34,6 +37,7 @@ export function RevisionHistoryModal({
   title,
   currentDraft,
   onRestore,
+  onCommitRestore,
 }: RevisionHistoryModalProps) {
   const { bundle, store } = useSectionBundle();
 
@@ -50,6 +54,7 @@ export function RevisionHistoryModal({
     if (!isOpen) return;
 
     let mounted = true;
+    setSelectedIndex(0);
     setError(undefined);
     setLoadError(undefined);
 
@@ -65,7 +70,11 @@ export function RevisionHistoryModal({
 
     async function load() {
       try {
-        const fetched = await fetchObjectRevisions(bundle.campaignId, objectId);
+        const fetched = await fetchObjectRevisions(
+          bundle.campaignId,
+          objectId,
+          kind,
+        );
         if (!mounted) return;
 
         if (fetched.length > 0) {
@@ -99,7 +108,7 @@ export function RevisionHistoryModal({
     return () => {
       mounted = false;
     };
-  }, [isOpen, store.editable, bundle.campaignId, objectId, currentDraft, retryCount]);
+  }, [isOpen, store.editable, bundle.campaignId, objectId, kind, currentDraft, retryCount]);
 
   const selectedRevision = revisions[selectedIndex] as ObjectRevision | undefined;
   const isCurrent = selectedIndex === 0;
@@ -122,8 +131,13 @@ export function RevisionHistoryModal({
     setError(undefined);
 
     try {
-      const patch = restoreRevisionPatch(selectedRevision.snapshot, currentDraft);
-      const result = await store.updateItem(kind, objectId, patch);
+      const result = onCommitRestore
+        ? await onCommitRestore(selectedRevision.snapshot)
+        : await store.updateItem(
+            kind,
+            objectId,
+            restoreRevisionPatch(selectedRevision.snapshot, currentDraft),
+          );
       if (!result.ok) {
         setError(result.error ?? 'Failed to restore revision.');
         setRestoring(false);
@@ -225,6 +239,7 @@ export function RevisionHistoryModal({
                     </h3>
                     <span className={styles.inspectorSubtitle}>
                       {formatRevisionDate(selectedRevision.createdAt)} · by {selectedRevision.createdBy}
+                      {selectedRevision.synthetic ? ' · Sample preview (read-only demo)' : ''}
                     </span>
                   </div>
 

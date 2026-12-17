@@ -103,7 +103,7 @@ export function CampaignSettingsModal({
     try {
       await updateCampaignApi(campaign.id, {
         name: trimmed,
-        description: description.trim() || undefined,
+        description: description.trim(),
         edition,
         mode,
         mood,

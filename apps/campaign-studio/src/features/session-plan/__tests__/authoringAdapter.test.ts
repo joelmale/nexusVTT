@@ -283,10 +283,29 @@ describe('authoringAdapter', () => {
 
       expect(authoring.steps[4]).toMatchObject({
         order: 5,
-        kind: 'note',
+        kind: 'reminder',
         body: 'Award milestone level.',
         visibility: 'shared',
       });
+    });
+
+    it('preserves explicit reminder steps separately from open-entry notes across draft normalization', () => {
+      const parsed = normalizeAuthoring({
+        ...SAMPLE_AUTHORING,
+        steps: [
+          {
+            id: 'f6666666-6666-4666-8666-666666666666',
+            order: 1,
+            kind: 'reminder',
+            track: 'parallel',
+            title: 'Call for Perception check',
+            durationMinutes: 0,
+            visibility: 'dm-only',
+            body: 'Hidden door behind the bookcase',
+          },
+        ],
+      });
+      expect(parsed.steps[0]?.kind).toBe('reminder');
     });
   });
 });

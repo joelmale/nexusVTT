@@ -20,6 +20,18 @@ describe('npcGenerator', () => {
     expect(DEFAULT_MOTIVATIONS).toContain(npc.motivation);
     expect(DEFAULT_RELATIONSHIPS).toContain(npc.relationship);
     expect(npc.alignment).toBeTruthy();
+    expect(npc.alignment).not.toMatch(/^\d+$/);
+    expect([
+      'Lawful Good',
+      'Neutral Good',
+      'Chaotic Good',
+      'Lawful Neutral',
+      'Neutral',
+      'Chaotic Neutral',
+      'Lawful Evil',
+      'Neutral Evil',
+      'Chaotic Evil',
+    ]).toContain(npc.alignment);
     expect(npc.tags.length).toBeGreaterThanOrEqual(2);
     expect(npc.personalityTraits.length).toBe(2);
     expect(npc.statBlockRef).toBeDefined();

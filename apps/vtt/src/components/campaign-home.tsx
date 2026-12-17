@@ -8,7 +8,7 @@ import {
 import { OverflowMenu } from './Dashboard/atoms/OverflowMenu';
 import { HeroSection } from './Dashboard/organisms/HeroSection';
 import type { CharacterRecord } from './Dashboard/types';
-import { getTableAction } from './Dashboard/tableAction';
+import { getPrepLine, getTableAction } from './Dashboard/tableAction';
 import type { LastTable, TableRecord } from './Dashboard/types';
 import styles from './CampaignHome.module.css';
 
@@ -73,6 +73,12 @@ export function CampaignHome({
           </p>
           <h3>{table.name}</h3>
           {table.subtitle && <p>{table.subtitle}</p>}
+          {table.role === 'dm' && (
+            <>
+              {getPrepLine(table) && <p>{getPrepLine(table)}</p>}
+              <a href={getCampaignStudioUrl(table.id)} aria-label={`Prepare ${table.name} in Campaign Studio`}>Prepare</a>
+            </>
+          )}
         </div>
         <button
           className="unstyled"

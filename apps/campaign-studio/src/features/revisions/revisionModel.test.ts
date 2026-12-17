@@ -89,14 +89,20 @@ describe('revisionModel', () => {
         title: 'New Title',
         ac: 12,
         notes: 'Current Notes',
-        extraField: 'Will be removed',
+        extraString: 'Will be cleared',
+        extraTags: ['a', 'b'],
+        extraFlag: true,
+        extraCount: 99,
       };
 
       const patch = restoreRevisionPatch(target, current);
       expect(patch).toEqual({
         title: 'Old Title',
         notes: 'Old Notes',
-        extraField: '',
+        extraString: '',
+        extraTags: [],
+        extraFlag: false,
+        extraCount: undefined,
       });
       // ac was unchanged, so not in patch
       expect(patch.ac).toBeUndefined();

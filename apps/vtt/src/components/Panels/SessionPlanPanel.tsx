@@ -395,6 +395,7 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
         offsetY: template?.grid?.offsetY || 0,
       };
 
+      const fog = { enabled: template.fogPreset?.mode === 'concealed', shapes: [] };
       const lightingSettings = {
         enabled: template?.lighting?.enabled ?? true,
         globalIllumination: template?.lighting?.globalIllumination ?? false,
@@ -422,6 +423,7 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
             ...gridSettings,
           },
           lightingSettings,
+          fog,
         });
         setActiveScene(scenes[0].id);
         updateCamera?.({ x: 0, y: 0, zoom: 0.54 });
@@ -440,6 +442,7 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
           backgroundImage,
           gridSettings,
           lightingSettings,
+          fog,
           drawings: [],
           placedTokens: [],
           placedProps: [],

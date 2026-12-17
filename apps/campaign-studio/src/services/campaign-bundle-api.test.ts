@@ -821,6 +821,9 @@ describe('load + mapping round-trip', () => {
     const added = await store.addItem('campaign-map', {
       title: 'Fort Joy',
       imagePath: '/assets/defaults/base_maps/10. DoS2 - Fort Joy Docks.webp',
+      grid: { type: 'hex', size: 75, snapToGrid: false },
+      lighting: { ambientLight: 0.8, darkness: 0.2 },
+      fogPreset: 'full',
       imageAssetRef: { target: 'asset', assetId: 'default-map-1' },
       dimensions: { width: 1920, height: 1080 },
       layers: [],
@@ -840,6 +843,11 @@ describe('load + mapping round-trip', () => {
     });
 
     const reloaded = await createServerBundleStore(CAMPAIGN).load();
+    expect(reloaded.maps[0]).toMatchObject({
+      grid: { type: 'hex', size: 75, snapToGrid: false },
+      lighting: { ambientLight: 0.8, darkness: 0.2 },
+      fogPreset: 'full',
+    });
     expect(reloaded.maps[0].imagePath).toBe(
       '/assets/defaults/base_maps/10. DoS2 - Fort Joy Docks.webp',
     );
@@ -2230,5 +2238,268 @@ describe('seedFromFixture', () => {
     expect(seeded.homebrewMonsters[0].name).toBe('Cinder Wraith');
     expect(seeded.secrets.length).toBe(customFixture.secrets.length);
     expect(seeded.clues.length).toBe(customFixture.secrets.length);
+    expect(seeded.libraryObjects.length).toBeGreaterThan(0);
+    expect(seeded.libraryObjects.some((item) => item.kind === 'encounter')).toBe(
+      true,
+    );
+    expect(seeded.libraryObjects.some((item) => item.kind === 'npc')).toBe(true);
+    expect(seeded.libraryObjects.some((item) => item.kind === 'lore')).toBe(true);
+  });
+
+  it('persists map pin metadata, grid/lighting/fogPreset, location.pinId, encounter policies, and NPC portraitUrl/alignment across reload (Phase 2A/2B)', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+
+    const loc = await store.addItem('location', {
+      name: 'Hidden Dock',
+      type: 'landmark',
+      shortDescription: 'Quiet pier',
+    });
+    const npc = await store.addItem('npc', {
+      name: 'Mirek',
+      role: 'Smuggler',
+      ancestry: 'Human',
+      alignment: 'Chaotic Neutral',
+      portraitUrl: 'https://cdn.example.com/mirek.png',
+    });
+    const enc = await store.addItem('encounter', {
+      title: 'Pier Ambush',
+      kind: 'combat',
+      hpPolicy: 'roll-on-deploy',
+      initiativePolicy: 'group',
+      composition: [
+        {
+          name: 'Goblin',
+          count: 2,
+          ruleset: '2024',
+          role: 'Skirmisher',
+          customName: '  Goblin Boss  ',
+          faction: 'neutral',
+          fixedHp: 18,
+          monsterKey: 'srd:goblin',
+        },
+      ],
+    });
+    const map = await store.addItem('campaign-map', {
+      title: 'Dockside',
+      imageAssetRef: { target: 'asset', assetId: 'asset-dock' },
+      dimensions: { width: 1200, height: 900 },
+      grid: {
+        enabled: true,
+        type: 'hex',
+        size: 75,
+        offsetX: 12,
+        offsetY: -8,
+        snapToGrid: false,
+      },
+      lighting: {
+        enabled: true,
+        globalIllumination: false,
+        ambientLight: 0.2,
+        darkness: 0.8,
+      },
+      fogPreset: 'full',
+      layers: [{ id: 'l1', label: 'Base', visibleByDefault: true, order: 1 }],
+      pins: [
+        {
+          id: 'pin-dock',
+          label: 'Hidden Dock Pin',
+          x: 0.3,
+          y: 0.6,
+          notes: 'Under the pier stairs',
+          locationId: loc.id!,
+          order: 3,
+          layerIds: ['l1'],
+          linkedObjectRefs: [
+            {
+              target: 'campaign-object',
+              campaignId: CAMPAIGN.id,
+              id: npc.id!,
+              revision: 1,
+            },
+          ],
+        },
+      ],
+    });
+    await store.addItem('party-member', {
+      name: 'Lyra',
+      ancestry: 'Elf',
+      className: 'Wizard',
+      level: 3,
+      hook: 'Seeks the archive',
+    });
+
+    expect(enc.ok).toBe(true);
+    expect(map.ok).toBe(true);
+
+    const reloaded = await createServerBundleStore(CAMPAIGN).load();
+    const reloadedMap = reloaded.maps.find((m) => m.id === map.id)! as Record<
+      string,
+      unknown
+    >;
+    expect(reloadedMap.grid).toEqual({
+      enabled: true,
+      type: 'hex',
+      size: 75,
+      offsetX: 12,
+      offsetY: -8,
+      snapToGrid: false,
+    });
+    expect(reloadedMap.lighting).toEqual({
+      enabled: true,
+      globalIllumination: false,
+      ambientLight: 0.2,
+      darkness: 0.8,
+    });
+    expect(reloadedMap.fogPreset).toBe('full');
+
+    const reloadedPin = reloaded.pins.find((p) => p.id === 'pin-dock')!;
+    expect(reloadedPin.notes).toBe('Under the pier stairs');
+    expect(reloadedPin.locationId).toBe(loc.id);
+    expect(reloadedPin.order).toBe(3);
+    expect(reloadedPin.linkedObjectIds).toContain(npc.id);
+
+    const reloadedLoc = reloaded.locations.find((l) => l.id === loc.id)!;
+    expect(reloadedLoc.mapId).toBe(map.id);
+    expect(reloadedLoc.pinId).toBe('pin-dock');
+
+    const reloadedNpc = reloaded.npcs.find((n) => n.id === npc.id)!;
+    expect(reloadedNpc.portraitUrl).toBe('https://cdn.example.com/mirek.png');
+    expect(reloadedNpc.alignment).toBe('Chaotic Neutral');
+
+    const reloadedEnc = reloaded.encounters.find((e) => e.id === enc.id)!;
+    expect(reloadedEnc.hpPolicy).toBe('roll-on-deploy');
+    expect(reloadedEnc.initiativePolicy).toBe('group');
+    expect(reloadedEnc.composition[0]).toMatchObject({
+      customName: 'Goblin Boss',
+      faction: 'neutral',
+      fixedHp: 18,
+    });
+
+    expect(reloaded.catalog.playerCharacters).toHaveLength(1);
+    expect(reloaded.catalog.playerCharacters[0].name).toBe('Lyra');
+  });
+
+  it('normalizes raw server revision data rows into editable snapshots for entities and session plans (CSA-49)', async () => {
+    const locationId = 'loc-rev-1';
+    const planId = 'plan-rev-1';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const path = String(input);
+      if (path.includes(`/prep/objects/${locationId}/revisions`)) {
+        return json({
+          revisions: [
+            {
+              revision: 2,
+              createdAt: '2026-10-22T02:00:00.000Z',
+              createdBy: 'u1',
+              data: {
+                id: locationId,
+                campaignId: CAMPAIGN.id,
+                title: 'Pier v2',
+                content: {
+                  format: 'lexical',
+                  schemaVersion: 1,
+                  value: {
+                    root: { children: [] },
+                    nexusStudio: {
+                      fields: {
+                        shortDescription: 'Updated pier description',
+                        notes: 'v2 notes',
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            {
+              revision: 1,
+              createdAt: '2026-10-22T01:00:00.000Z',
+              createdBy: 'u1',
+              data: {
+                id: locationId,
+                campaignId: CAMPAIGN.id,
+                title: 'Pier v1',
+                content: {
+                  format: 'lexical',
+                  schemaVersion: 1,
+                  value: {
+                    root: { children: [] },
+                    nexusStudio: {
+                      fields: {
+                        shortDescription: 'Initial pier description',
+                        notes: 'v1 notes',
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          ],
+        });
+      }
+      if (path.includes(`/prep/objects/${planId}/revisions`)) {
+        return json({
+          revisions: [
+            {
+              revision: 1,
+              createdAt: '2026-10-22T01:00:00.000Z',
+              createdBy: 'u1',
+              data: {
+                id: planId,
+                campaignId: CAMPAIGN.id,
+                schemaVersion: 1,
+                revision: 1,
+                title: 'Session 1 Plan',
+                steps: [],
+                authoring: {
+                  version: 1,
+                  revision: 1,
+                  lastEdited: 'Earlier',
+                  estimatedMinutes: 30,
+                  readiness: [{ id: 'r1', label: 'Prep maps', complete: true }],
+                  dependencies: [],
+                  steps: [
+                    {
+                      id: 's1',
+                      order: 1,
+                      kind: 'recap',
+                      track: 'main',
+                      title: 'Original Recap',
+                      durationMinutes: 10,
+                      visibility: 'dm-only',
+                    },
+                  ],
+                  notes: ['Original note'],
+                  playerFacingSummary: 'Welcome',
+                  attachments: [],
+                  defaultVisibility: 'dm-only',
+                },
+              },
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const locRevs = await fetchObjectRevisions(CAMPAIGN.id, locationId, 'location');
+    expect(locRevs).toHaveLength(2);
+    expect(locRevs[0].snapshot).toMatchObject({
+      name: 'Pier v2',
+      shortDescription: 'Updated pier description',
+      notes: 'v2 notes',
+    });
+    expect(locRevs[1].snapshot).toMatchObject({
+      name: 'Pier v1',
+      shortDescription: 'Initial pier description',
+      notes: 'v1 notes',
+    });
+
+    const planRevs = await fetchObjectRevisions(CAMPAIGN.id, planId, 'session');
+    expect(planRevs).toHaveLength(1);
+    expect(planRevs[0].snapshot).toMatchObject({
+      notes: ['Original note'],
+      steps: [expect.objectContaining({ title: 'Original Recap' })],
+    });
   });
 });

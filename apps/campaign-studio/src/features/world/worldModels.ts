@@ -244,14 +244,6 @@ export interface MapChipModel {
   href: string;
 }
 
-/** Map chip for a location with a map id. */
-export function mapChipFor(
-  bundle: CampaignFixtureBundle,
-  location: CampaignLocation,
-): MapChipModel | undefined {
-  return mapChipsFor(bundle, location)[0];
-}
-
 /** All map chips for a location, searching legacy location.mapId and dynamic map pins. */
 export function mapChipsFor(
   bundle: CampaignFixtureBundle,

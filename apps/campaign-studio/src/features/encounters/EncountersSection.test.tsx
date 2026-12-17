@@ -20,8 +20,10 @@ describe('EncountersSection', () => {
     expect(
       within(table).getByRole('row', { name: /Total participants/ }),
     ).toHaveTextContent(String(participantTotal(encounter)));
-    expect(screen.queryByRole('button', { name: /Add|Edit|New/ })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Deploy to VTT' }));
+    expect(
+      screen.queryByRole('button', { name: /^(Add encounter|Edit|New)/ }),
+    ).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Add to session plan' }));
     expect(await screen.findByText('Deploy encounter')).toBeInTheDocument();
     expect(screen.getByText(/not connected to a VTT/)).toBeInTheDocument();
   });
@@ -31,7 +33,7 @@ describe('EncountersSection', () => {
     renderSection(`/demo/stars-below-kharad/encounters/${encounter.id}`, {
       singlePane: false,
     });
-    expect(screen.queryByRole('button', { name: 'Deploy to VTT' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Add to session plan' })).toBeNull();
   });
 
   it('renders every fixture list and the real-campaign empty state', () => {

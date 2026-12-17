@@ -260,4 +260,35 @@ describe('EncounterEditor', () => {
       }),
     );
   });
+
+  it('preserves spaces in customName while typing and trims only on blur (CSA-27)', async () => {
+    const store = editable();
+    const { user } = renderInSection(<Harness />, { store });
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.type(screen.getByLabelText('Find a monster'), 'goblin');
+    await user.click(screen.getByRole('button', { name: 'Add Goblin' }));
+
+    const customNameInput = screen.getByLabelText('Custom name for Goblin');
+    await user.type(customNameInput, '  Goblin Boss  ');
+    expect(customNameInput).toHaveValue('  Goblin Boss  ');
+
+    await user.tab();
+    expect(customNameInput).toHaveValue('Goblin Boss');
+
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() =>
+      expect(store.updateItem).toHaveBeenCalledWith(
+        'encounter',
+        'enc-1',
+        expect.objectContaining({
+          composition: [
+            expect.objectContaining({
+              name: 'Goblin',
+              customName: 'Goblin Boss',
+            }),
+          ],
+        }),
+      ),
+    );
+  });
 });

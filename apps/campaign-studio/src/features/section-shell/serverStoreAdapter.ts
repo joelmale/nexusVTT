@@ -38,6 +38,8 @@ export async function loadServerBundleBackend(): Promise<ServerBundleBackend> {
           const result = await store.togglePin(objectId);
           return { ...result, bundle: store.getBundle() };
         },
+        getLatestBundle: () => store.getLatestBundle(),
+        getSessionRevisions: (sessionId) => store.getSessionRevisions(sessionId),
       };
     },
     async seedFromFixture(slug) {

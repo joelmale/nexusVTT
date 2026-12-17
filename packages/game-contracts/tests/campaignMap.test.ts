@@ -109,4 +109,60 @@ describe('campaignMapSchema', () => {
     );
     expect(parsed.pins[0].linkedObjectRefs).toHaveLength(1);
   });
+
+  it('preserves optional pin notes, locationId, order, and map grid/lighting/fogPreset settings', () => {
+    const locationId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const parsed = campaignMapSchema.parse(
+      map({
+        grid: {
+          enabled: true,
+          type: 'hex',
+          size: 75,
+          offsetX: 12,
+          offsetY: -8,
+          snapToGrid: false,
+        },
+        lighting: {
+          enabled: true,
+          globalIllumination: false,
+          ambientLight: 0.15,
+          darkness: 0.85,
+        },
+        fogPreset: 'full',
+        pins: [
+          {
+            id: 'p1',
+            label: 'Smuggler Cove',
+            x: 0.3,
+            y: 0.7,
+            notes: 'Hidden sea cave below the cliff',
+            locationId,
+            order: 2,
+          },
+        ],
+      }),
+    );
+
+    expect(parsed.grid).toEqual({
+      enabled: true,
+      type: 'hex',
+      size: 75,
+      offsetX: 12,
+      offsetY: -8,
+      snapToGrid: false,
+    });
+    expect(parsed.lighting).toEqual({
+      enabled: true,
+      globalIllumination: false,
+      ambientLight: 0.15,
+      darkness: 0.85,
+    });
+    expect(parsed.fogPreset).toBe('full');
+    expect(parsed.pins[0]).toMatchObject({
+      id: 'p1',
+      notes: 'Hidden sea cave below the cliff',
+      locationId,
+      order: 2,
+    });
+  });
 });

@@ -66,6 +66,14 @@ export interface BundleStore {
   getBacklinks(id: string): Promise<BacklinkRef[]>;
   /** Toggle whether `objectId` is pinned in this campaign. */
   togglePin?(objectId: string): Promise<SaveResult>;
+  /** Synchronously read the authoritative bundle from the underlying controller. */
+  getLatestBundle?(): CampaignFixtureBundle;
+  /** Read authoritative session and plan revisions for conflict-safe writes. */
+  getSessionRevisions?(sessionId: string): {
+    sessionRevision?: number;
+    planRevision?: number;
+    planId?: string;
+  };
 }
 
 export const READ_ONLY_ERROR = 'read-only';
@@ -121,6 +129,12 @@ export interface ServerBundleStoreController {
   togglePin?(
     objectId: string,
   ): Promise<SaveResult & { bundle?: CampaignFixtureBundle }>;
+  getLatestBundle?(): CampaignFixtureBundle;
+  getSessionRevisions?(sessionId: string): {
+    sessionRevision?: number;
+    planRevision?: number;
+    planId?: string;
+  };
   /** False when the current user may only read. Defaults to true. */
   canEdit?: boolean;
 }

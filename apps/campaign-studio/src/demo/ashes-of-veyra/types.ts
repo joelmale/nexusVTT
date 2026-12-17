@@ -1,3 +1,5 @@
+import type { EncounterEdition, EncounterFaction, EncounterHpPolicy, EncounterInitiativePolicy, MapSettings } from '@nexus/game-contracts';
+
 export type CampaignLifecycle = 'draft' | 'active' | 'paused' | 'complete';
 
 export type FixtureId = string;
@@ -134,7 +136,14 @@ export interface SessionPlanStep {
   id: FixtureId;
   order: number;
   kind:
-    'recap' | 'scene' | 'note' | 'encounter' | 'handout' | 'choice' | 'closing';
+    | 'recap'
+    | 'scene'
+    | 'note'
+    | 'encounter'
+    | 'handout'
+    | 'choice'
+    | 'closing'
+    | 'reminder';
   /** 'main' = sequential spine beat; 'parallel' = always-available thread */
   track: 'main' | 'parallel';
   title: string;
@@ -164,6 +173,8 @@ export interface CampaignNpc {
   name: string;
   role: string;
   ancestry: string;
+  alignment?: string;
+  portraitUrl?: string;
   factionIds: FixtureId[];
   motivation: string;
   relationship: string;
@@ -242,6 +253,9 @@ export interface TrapDetails {
 }
 
 export interface CampaignEncounter {
+  edition?: EncounterEdition;
+  hpPolicy?: EncounterHpPolicy;
+  initiativePolicy?: EncounterInitiativePolicy;
   id: FixtureId;
   campaignId: FixtureId;
   title: string;
@@ -259,6 +273,9 @@ export interface CampaignEncounter {
 }
 
 export interface EncounterComponent {
+  faction?: EncounterFaction;
+  customName?: string;
+  fixedHp?: number;
   name: string;
   count: number;
   ruleset: '2024' | '2014-srd' | 'custom';
@@ -338,7 +355,7 @@ export interface CampaignLocation {
   notes: string;
 }
 
-export interface CampaignMap {
+export interface CampaignMap extends MapSettings {
   id: FixtureId;
   campaignId: FixtureId;
   title: string;

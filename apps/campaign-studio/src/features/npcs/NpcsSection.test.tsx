@@ -237,4 +237,17 @@ describe('npcDraftToPatch', () => {
       portraitUrl: 'https://img.test/pic.png',
     });
   });
+
+  it('diffs CR and alignment edits cleanly (CSA-43)', () => {
+    expect(
+      npcDraftToPatch(
+        { ...initial, hp: '22', ac: '14', cr: '1/2', alignment: 'Chaotic Good' },
+        initial,
+        { factionIds: [] },
+      ),
+    ).toEqual({
+      alignment: 'Chaotic Good',
+      combatSummary: { hp: 22, maxHp: 22, ac: 14, cr: '1/2' },
+    });
+  });
 });

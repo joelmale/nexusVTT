@@ -13,9 +13,9 @@ import {
   descendantIds,
   filterLocations,
   flattenTree,
+  filterLocations,
   locationDraft,
   locationPatch,
-  mapChipFor,
   mapChipsFor,
   nextSessionLocationIds,
   resolveOpenIds,
@@ -143,10 +143,16 @@ describe('worldModels', () => {
       (l) => l.id === 'location-glass-harbor',
     );
     if (!harbor) throw new Error('missing location');
-    expect(mapChipFor(ashes, harbor)?.href).toBe(
+    expect(mapChipsFor(ashes, harbor)[0]?.href).toBe(
       '/maps/map-glass-harbor?pin=pin-north-docks',
     );
-    expect(mapChipFor(ashes, { ...harbor, mapId: undefined })).toBeUndefined();
+    expect(mapChipsFor(ashes, { ...harbor, mapId: undefined })).toEqual([]);
+    expect(
+      filterLocations(
+        [harbor, { ...harbor, id: 'loc-unpinned', name: 'Unpinned', pinId: undefined }],
+        { hasPin: true },
+      ).map((l) => l.id),
+    ).toEqual(['location-glass-harbor']);
 
     // Verify mapChipsFor resolves dynamic map pins
     const dynamicMap = {

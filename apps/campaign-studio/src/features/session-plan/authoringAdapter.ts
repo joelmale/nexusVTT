@@ -142,7 +142,7 @@ export function contractToAuthoring(
                 ? 'encounter'
                 : step.type === 'share-handout'
                   ? 'handout'
-                  : 'note',
+                  : 'reminder',
         ...(step.type === 'open-entry' ? { objectId: step.entryRef.id } : {}),
         ...(step.type === 'activate-scene'
           ? { sceneTemplateId: step.sceneTemplateRef.id }

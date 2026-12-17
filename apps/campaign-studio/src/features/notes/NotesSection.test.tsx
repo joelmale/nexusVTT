@@ -82,8 +82,8 @@ describe('NotesSection examples', () => {
     expect(
       screen.getByRole('heading', { level: 2, name: handout.title }),
     ).toBeVisible();
-    expect(screen.getByText(/Shared with players\./)).toBeVisible();
-    expect(screen.getByText(/Shared with all players/)).toBeVisible();
+    expect(screen.getByText(/Audience: all players/)).toBeVisible();
+    expect(screen.getByText(/owner can reveal this handout during play/)).toBeVisible();
   });
 
   it('does not show the shared note on a private note', () => {
@@ -282,5 +282,40 @@ describe('NotesSection real campaign', () => {
     expect(within(nav).getByText('Note c')).toBeVisible();
     expect(within(nav).queryByText('Note a')).toBeNull();
     expect(within(nav).queryByText('Note b')).toBeNull();
+  });
+
+  it('lists player characters from bundle.campaign.playerCharacters even when catalog.playerCharacters is empty (CSA-51)', async () => {
+    const bundleWithCampaignPcs: CampaignFixtureBundle = {
+      ...editableBundle(),
+      campaign: {
+        ...editableBundle().campaign,
+        playerCharacters: [
+          {
+            id: 'pc-campaign-1',
+            name: 'Kaelen Stormwind',
+            ancestry: 'Human',
+            className: 'Paladin',
+            level: 4,
+            hook: 'Oathkeeper',
+          },
+        ],
+      },
+      catalog: {
+        ...editableBundle().catalog,
+        playerCharacters: [],
+      },
+    };
+
+    const { user } = renderInSection(ROUTED, {
+      path: `${NOTES}/a`,
+      store: { bundle: bundleWithCampaignPcs, editable: true },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Share with players' }),
+      'selected',
+    );
+    expect(screen.getByLabelText('Kaelen Stormwind')).toBeVisible();
   });
 });

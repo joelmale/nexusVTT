@@ -113,9 +113,9 @@ describe('preview and audience', () => {
     expect(audienceFromShare('selected', ['pc'])).toEqual(['pc']);
     expect(audienceFromShare('all', ['pc'])).toBe('all');
     expect(audienceSummary(['a', 'z'], [{ id: 'a', name: 'Ada' }])).toBe(
-      'Shared with Ada, z',
+      'Audience: Ada, z',
     );
-    expect(audienceSummary('all', [])).toBe('Shared with all players');
+    expect(audienceSummary('all', [])).toBe('Audience: all players');
   });
 });
 

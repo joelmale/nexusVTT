@@ -1,5 +1,6 @@
 import {
   campaignObjectRefKey,
+  type MapSettings,
   type CampaignEntry,
   type CampaignObjectRef,
   type SceneTemplate,
@@ -11,7 +12,21 @@ import type {
   EncounterMonsterStats,
   SessionStepViewModel,
 } from '@/features/session-plan/sessionPlanModels';
+import { toCommandSelectValue } from '@/features/session-plan/stepCommand';
 import { mentionsToPlainText } from '@/lib/mentions';
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class PublishValidationError extends Error {
+  readonly stepId?: string;
+
+  constructor(message: string, stepId?: string) {
+    super(message);
+    this.name = 'PublishValidationError';
+    this.stepId = stepId;
+  }
+}
 
 interface UserProfile {
   id: string;
@@ -372,10 +387,17 @@ async function ensureEntry(
       (object) => object.id === step.objectId,
     );
     if (!linked)
-      throw new Error(
+      throw new PublishValidationError(
         `Link the missing campaign object for "${step.title}" before publishing.`,
+        step.id,
       );
     return linked;
+  }
+  if (step.command === 'reveal-entry') {
+    throw new PublishValidationError(
+      `Select a target entry for "${step.title}" before publishing.`,
+      step.id,
+    );
   }
   const objectId = await sourceUuid(`entry:${campaignId}:${step.id}`);
   const existing = existingObjects.find(
@@ -410,6 +432,7 @@ async function ensureScene(
   now: string,
   sourceKey = title,
   sceneIdOverride?: string,
+  settings: MapSettings = {},
 ): Promise<PrepObjectRecord> {
   const sceneId =
     sceneIdOverride || (await sourceUuid(`scene:${campaignId}:${sourceKey}`));
@@ -420,10 +443,28 @@ async function ensureScene(
     const detail = await request<{ revision: { data: SceneTemplate } }>(
       `/api/campaigns/${campaignId}/prep/objects/${existing.id}`,
     );
-    if (detail.revision.data.backgroundAssetRef.assetId === mapAsset.id)
+    const previous = detail.revision.data;
+    const grid = { ...previous.grid, ...settings.grid };
+    const lighting = { ...previous.lighting, ...settings.lighting };
+    const fogPreset = settings.fogPreset
+      ? {
+          mode:
+            settings.fogPreset === 'clear'
+              ? ('off' as const)
+              : ('concealed' as const),
+          revealedShapes: [] as unknown[],
+        }
+      : previous.fogPreset;
+    if (previous.backgroundAssetRef.assetId === mapAsset.id &&
+        JSON.stringify(previous.grid ?? {}) === JSON.stringify(grid) &&
+        JSON.stringify(previous.lighting ?? {}) === JSON.stringify(lighting) &&
+        JSON.stringify(previous.fogPreset) === JSON.stringify(fogPreset))
       return existing;
     return revisePrepObject(campaignId, existing, {
-      ...detail.revision.data,
+      ...previous,
+      grid,
+      lighting,
+      fogPreset,
       revision: existing.currentRevision + 1,
       backgroundAssetRef: { target: 'asset', assetId: mapAsset.id },
       updatedAt: now,
@@ -443,14 +484,16 @@ async function ensureScene(
       offsetX: 0,
       offsetY: 0,
       snapToGrid: true,
+      ...settings.grid,
     },
     lighting: {
       enabled: true,
       globalIllumination: false,
       ambientLight: 0.35,
       darkness: 0.65,
+      ...settings.lighting,
     },
-    fogPreset: { mode: 'concealed', revealedShapes: [] },
+    fogPreset: { mode: settings.fogPreset === 'clear' ? 'off' : 'concealed', revealedShapes: [] },
     createdAt: now,
     updatedAt: now,
   };
@@ -463,6 +506,7 @@ export interface CreateSceneTemplateInput {
   campaignId: string;
   mapTitle: string;
   assetId?: string;
+  mapImagePath?: string;
   pinLabel?: string;
   grid?: {
     enabled?: boolean;
@@ -485,18 +529,40 @@ export interface CreateSceneTemplateInput {
   };
 }
 
+function isBundledOrPathAssetId(assetId: string): boolean {
+  return (
+    assetId.startsWith('default-map-') ||
+    assetId.startsWith('library:') ||
+    assetId.startsWith('demo-') ||
+    assetId.startsWith('/') ||
+    assetId.startsWith('http://') ||
+    assetId.startsWith('https://')
+  );
+}
+
 /**
  * Creates a new scene template from an authored campaign map.
  */
 export async function createSceneTemplateFromMap(
   input: CreateSceneTemplateInput,
 ): Promise<PrepObjectRecord> {
-  await ensureSession();
+  const profile = await ensureSession();
   const now = new Date().toISOString();
   const sceneTitle = input.pinLabel
     ? `${input.mapTitle} - ${input.pinLabel}`
     : input.mapTitle;
-  const assetId = input.assetId ?? 'demo-map-scene';
+  let assetId = input.assetId ?? 'demo-map-scene';
+  if (input.mapImagePath && (!input.assetId || isBundledOrPathAssetId(assetId))) {
+    const assetResponse = await request<{ assets: UserAsset[] }>(
+      `/api/user/${encodeURIComponent(profile.id)}/assets`,
+    );
+    const uploaded = await ensureMapAsset(
+      profile.id,
+      [...assetResponse.assets],
+      input.mapImagePath,
+    );
+    assetId = uploaded.id;
+  }
   const fogMode =
     input.fogPreset?.mode ??
     (input.fogPreset?.preset === 'clear' ? 'off' : 'concealed');
@@ -567,6 +633,7 @@ async function buildContractSteps(
   const result: SessionPlanStep[] = [];
 
   for (const step of orderedSteps) {
+    const command = toCommandSelectValue(step.command);
     const base = {
       id: crypto.randomUUID(),
       title: step.title,
@@ -578,7 +645,7 @@ async function buildContractSteps(
       track: step.track,
     };
 
-    if (step.command === 'Open note') {
+    if (command === 'reveal-entry') {
       const entry = await ensureEntry(campaignId, existingObjects, step, now);
       result.push({
         ...base,
@@ -588,12 +655,14 @@ async function buildContractSteps(
       continue;
     }
 
-    if (step.command === 'Activate scene') {
-      const existingScene = existingObjects.find(
-        (object) =>
-          object.kind === 'scene-template' &&
-          object.id === step.sceneTemplateId,
-      );
+    if (command === 'open-scene') {
+      const sceneTargetId = step.sceneTemplateId || step.objectId;
+      const existingScene = sceneTargetId
+        ? existingObjects.find(
+            (object) =>
+              object.kind === 'scene-template' && object.id === sceneTargetId,
+          )
+        : undefined;
       if (
         existingScene &&
         !step.mapAssetId &&
@@ -629,6 +698,7 @@ async function buildContractSteps(
           now,
           step.objectId || step.id,
           step.sceneTemplateId,
+          step.mapSettings,
         );
         result.push({
           ...base,
@@ -637,30 +707,34 @@ async function buildContractSteps(
         });
         continue;
       }
-      throw new Error(
+      throw new PublishValidationError(
         `Select a map or linked scene for "${step.title}" before publishing.`,
+        step.id,
       );
     }
 
-    if (step.command === 'Deploy encounter') {
-      if (!step.encounterId)
-        throw new Error(
-          `Select the encounter for "${step.title}" before publishing.`,
+    if (command === 'deploy-encounter') {
+      const encounterId = step.encounterId || step.objectId;
+      if (!encounterId || !UUID_PATTERN.test(encounterId))
+        throw new PublishValidationError(
+          `Select a valid campaign encounter for "${step.title}" before publishing.`,
+          step.id,
         );
       const { encounterRef } = await materializeEncounter(
         campaignId,
-        step.encounterId,
+        encounterId,
         step.encounterMonsters ?? [],
       );
       result.push({ ...base, type: 'deploy-encounter', encounterRef });
       continue;
     }
 
-    if (step.command === 'Share handout' || step.command === 'share-handout') {
+    if (command === 'share-handout') {
       const publicText = mentionsToPlainText(step.handoutBody ?? '').trim();
       if (step.visibility !== 'shared' || !step.title.trim() || !publicText) {
-        throw new Error(
+        throw new PublishValidationError(
           'Choose a shared handout with a player title and text before publishing.',
+          step.id,
         );
       }
       const asset = await ensureTextAsset(

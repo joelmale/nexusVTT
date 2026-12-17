@@ -293,4 +293,83 @@ describe('RevisionHistoryModal', () => {
     await user.click(await screen.findByLabelText('Close revision history'));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it('shows demo preview notice when read-only and supports onCommitRestore + selectedIndex reset on objectId change (CSA-21 / CSA-50)', async () => {
+    const fetchSpy = vi
+      .spyOn(api, 'fetchObjectRevisions')
+      .mockResolvedValue(sampleRevisions);
+    const onCommitRestore = vi.fn().mockResolvedValue({ ok: true });
+    const onRestore = vi.fn();
+
+    const first = renderInSection(
+      <RevisionHistoryModal
+        currentDraft={{ notes: 'Working note' }}
+        isOpen={true}
+        kind="session"
+        objectId="plan-1"
+        onClose={vi.fn()}
+        onCommitRestore={onCommitRestore}
+        onRestore={onRestore}
+        title="Session 1"
+      />,
+      { store: mockStore({ editable: true }) },
+    );
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      expect.any(String),
+      'plan-1',
+      'session',
+    );
+    await first.user.click(await screen.findByText('Rev #1'));
+    expect(
+      screen.getByRole('heading', { name: 'Revision #1 vs Current Draft' }),
+    ).toBeInTheDocument();
+
+    first.unmount();
+
+    // Opening on a different objectId resets selectedIndex back to 0 (Rev #2)
+    const second = renderInSection(
+      <RevisionHistoryModal
+        currentDraft={{ notes: 'Working note' }}
+        isOpen={true}
+        kind="session"
+        objectId="plan-2"
+        onClose={vi.fn()}
+        onCommitRestore={onCommitRestore}
+        onRestore={onRestore}
+        title="Session 2"
+      />,
+      { store: mockStore({ editable: true }) },
+    );
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Revision #2 vs Current Draft',
+      }),
+    ).toBeInTheDocument();
+
+    await second.user.click(screen.getByText('Rev #1'));
+    await second.user.click(
+      screen.getByRole('button', { name: 'Restore Rev #1' }),
+    );
+    await waitFor(() => expect(onCommitRestore).toHaveBeenCalledTimes(1));
+    expect(onRestore).toHaveBeenCalledTimes(1);
+
+    second.unmount();
+
+    // Demo mode labels synthetic revisions clearly
+    renderInSection(
+      <RevisionHistoryModal
+        currentDraft={{ title: 'Demo Location', notes: 'Working' }}
+        isOpen={true}
+        kind="location"
+        objectId="demo-loc"
+        onClose={vi.fn()}
+        title="Demo Location"
+      />,
+      { store: mockStore({ editable: false }) },
+    );
+    expect(
+      await screen.findByText(/Sample preview \(read-only demo\)/i),
+    ).toBeInTheDocument();
+  });
 });

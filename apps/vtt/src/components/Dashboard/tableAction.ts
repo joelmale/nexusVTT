@@ -42,6 +42,6 @@ export const getPrepLine = (table: TableRecord): string => {
   const parts: string[] = [];
   if (prep.npcs > 0) parts.push(plural(prep.npcs, 'NPC'));
   if (prep.encounters > 0) parts.push(plural(prep.encounters, 'encounter'));
-  if (prep.nextSession) parts.push(`Next: ${prep.nextSession}`);
+  if (prep.nextSession) parts.push(`Last edited session: ${prep.nextSession}`);
   return parts.join(' · ');
 };

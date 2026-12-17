@@ -156,6 +156,7 @@ export function StudioCampaignRail({
       </nav>
 
       <div className={styles.railFooter}>
+        <a className={styles.utilityItem} href={activeCampaign && !isDemoCampaign ? `/campaign-home?campaignId=${encodeURIComponent(activeCampaign.id)}` : '/campaign-home'}>VTT campaign home</a>
         {onQuickCapture ? (
           <button
             aria-label="Quick capture (Ctrl+Shift+N)"

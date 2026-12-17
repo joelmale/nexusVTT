@@ -14,6 +14,7 @@ import { resolveMapImage } from '@/features/map-preparation/buildMapPreparationM
 import { generateSessionSpine } from '@/features/sessions/sessionSpineGenerator';
 
 import type {
+  EncounterMonsterStats,
   LibraryObject,
   LibraryObjectType,
   SessionPlanViewModel,
@@ -55,7 +56,7 @@ export function buildCompendiumObjects(
         : `homebrew-${monster.id}`,
       title: monster.name,
       subtitle: `CR ${monster.cr} ${monster.type}`,
-      type: 'encounter',
+      type: 'npc',
     }),
   );
 
@@ -72,7 +73,7 @@ export function buildCompendiumObjects(
     id: `srd-${monster.id}`,
     title: monster.name,
     subtitle: `CR ${monster.cr} ${monster.type}`,
-    type: 'encounter',
+    type: 'npc',
   }));
 
   const srdItemEntries: LibraryObject[] = getFallbackSrdCatalog(ruleset).map(
@@ -107,6 +108,7 @@ const STEP_COMMANDS = {
   handout: 'Share handout',
   note: 'Open note',
   recap: 'Opening recap',
+  reminder: 'Reminder',
   scene: 'Activate scene',
 } as const;
 
@@ -136,6 +138,27 @@ function formatPlannedDate(plannedDate: string | undefined): string {
     weekday: 'short',
     year: 'numeric',
   });
+}
+
+/**
+ * Resolves the monster stat blocks for an encounter ID against canonical SRD and
+ * campaign homebrew monsters so newly linked or inserted encounter steps can
+ * materialize immediately without requiring a bundle reload.
+ */
+export function resolveEncounterMonsters(
+  bundle: Pick<CampaignFixtureBundle, 'encounters' | 'homebrewMonsters'>,
+  encounterId: string | undefined,
+): EncounterMonsterStats[] {
+  if (!encounterId) return [];
+  const encounter = bundle.encounters.find((item) => item.id === encounterId);
+  if (!encounter) return [];
+  const catalog = buildMonsterCatalog(bundle.homebrewMonsters);
+  return encounter.composition
+    .filter((row) => !row.nonCreature)
+    .flatMap((row) => {
+      const monster = catalog.find((item) => item.key === row.monsterKey);
+      return monster ? [monster] : [];
+    });
 }
 
 /** The session for the given ID, or undefined if not found in the bundle. */
@@ -262,7 +285,7 @@ export function buildSessionPlanModel(
     notes: plan.notes.join(' '),
     partyLevel: session.partyLevel,
     playerFacing: plan.playerFacingSummary,
-    recentObjects: libraryObjects.slice(0, 5).map((item) => {
+    recentObjects: libraryObjects.map((item) => {
       const type = normalizeLibraryType(item.kind);
       return {
         id: item.id,
@@ -303,6 +326,7 @@ export function buildSessionPlanModel(
             ? step.objectId
             : undefined),
         mapId: map?.id,
+        mapSettings: map && { grid: map.grid, lighting: map.lighting, fogPreset: map.fogPreset },
         mapAssetId: map?.imageAssetRef?.assetId,
         mapImagePath: map ? resolveMapImage(map) : undefined,
         encounterId: step.kind === 'encounter' ? step.objectId : undefined,

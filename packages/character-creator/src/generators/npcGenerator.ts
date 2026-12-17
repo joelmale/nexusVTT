@@ -184,8 +184,12 @@ export function generateRandomNpc(options: NpcGeneratorOptions = {}): GeneratedN
   const role = options.role || getRandomElement(COMMON_OCCUPATIONS);
 
   // Generate alignment
-  const alignmentKeys = Object.keys(alignments);
-  const alignment = options.alignment || (alignmentKeys.length > 0 ? getRandomElement(alignmentKeys) : 'Neutral');
+  const alignmentNames = (alignments as Array<{ name?: string }>)
+    .map((entry) => entry.name)
+    .filter((entry): entry is string => Boolean(entry));
+  const alignment =
+    options.alignment ||
+    (alignmentNames.length > 0 ? getRandomElement(alignmentNames) : 'Neutral');
 
   // Generate personality traits & tags
   const rawTraits = (characterTraits as { personalities?: string[] }).personalities || [];

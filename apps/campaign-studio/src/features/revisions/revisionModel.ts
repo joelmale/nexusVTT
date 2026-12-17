@@ -103,11 +103,20 @@ export function restoreRevisionPatch(
     }
   }
 
-  // If a key existed in currentDraft but was absent in targetSnapshot, set it to empty/undefined
+  // If a key existed in currentDraft but was absent in targetSnapshot, restore a type-safe default
   for (const key of Object.keys(currentDraft)) {
     if (['id', 'campaignId', 'createdAt', 'updatedAt'].includes(key)) continue;
     if (!(key in targetSnapshot)) {
-      patch[key] = '';
+      const currentVal = currentDraft[key];
+      if (Array.isArray(currentVal)) {
+        patch[key] = [];
+      } else if (typeof currentVal === 'boolean') {
+        patch[key] = false;
+      } else if (typeof currentVal === 'string') {
+        patch[key] = '';
+      } else {
+        patch[key] = undefined;
+      }
     }
   }
 

@@ -213,6 +213,38 @@ describe('CampaignPrepClient', () => {
         expect.objectContaining({ credentials: 'include' }),
       );
     });
+
+    it('appends ?revision=N when requesting a pinned revision and fails closed on 404 (CS-INT-04)', async () => {
+      const response = {
+        object: { id: 'entry-1', kind: 'note', title: 'Captain Serin' },
+        revision: { data: { id: 'entry-1', revision: 1, title: 'Captain Serin' } },
+      };
+      vi.mocked(global.fetch).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => response,
+      } as Response);
+
+      await expect(
+        client.getCampaignEntry('camp-1', 'entry-1', 1),
+      ).resolves.toEqual(response);
+      expect(global.fetch).toHaveBeenCalledWith(
+        'http://localhost:5001/api/campaigns/camp-1/prep/objects/entry-1?revision=1',
+        expect.objectContaining({ credentials: 'include' }),
+      );
+
+      vi.mocked(global.fetch).mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        text: async () => 'Campaign object revision is missing',
+      } as Response);
+
+      await expect(
+        client.getCampaignEntry('camp-1', 'entry-1', 1),
+      ).rejects.toThrow(
+        'Pinned revision r1 of this campaign entry is unavailable.',
+      );
+    });
   });
 
   describe('listCampaignObjects & listCampaignNpcs', () => {

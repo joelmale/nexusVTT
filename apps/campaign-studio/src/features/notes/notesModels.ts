@@ -112,12 +112,12 @@ export function audienceSummary(
   audience: NoteAudience,
   characters: ReadonlyArray<{ id: string; name: string }>,
 ): string {
-  if (audience === 'all') return 'Shared with all players';
+  if (audience === 'all') return 'Audience: all players';
   if (Array.isArray(audience) && audience.length > 0) {
     const names = audience.map(
       (id) => characters.find((character) => character.id === id)?.name ?? id,
     );
-    return `Shared with ${names.join(', ')}`;
+    return `Audience: ${names.join(', ')}`;
   }
   return 'Private (DM only)';
 }

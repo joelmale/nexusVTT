@@ -20,7 +20,7 @@ import Sparkles from 'lucide-react/dist/esm/icons/sparkles';
 import Swords from 'lucide-react/dist/esm/icons/swords';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
-import { useContext, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { CapabilityId } from '@/features/capability-notice';
@@ -37,6 +37,7 @@ import {
 } from '@/features/section-shell/SectionContext';
 import { RunSheetExportModal } from '@/features/sessions/export/RunSheetExportModal';
 
+import { resolveEncounterMonsters } from './buildSessionPlanModel';
 import type {
   LibraryObject,
   LibraryObjectType,
@@ -53,6 +54,9 @@ interface SessionPlanProps {
     patch: Partial<import('@/demo/ashes-of-veyra/types').SessionPlan>,
   ) => void;
   onSaveDraft?: () => void;
+  onRestorePlan?: (
+    restoredSnapshot: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; error?: string }>;
   isSaving?: boolean;
   model: SessionPlanViewModel;
   onCapability: (capabilityId: CapabilityId) => void;
@@ -66,6 +70,8 @@ interface SessionPlanProps {
   isDirty?: boolean;
   publishState?: 'idle' | 'publishing' | 'published' | 'error';
   activateState?: 'idle' | 'activating' | 'activated' | 'error';
+  syncVersion?: number;
+  invalidStepId?: string;
 }
 
 type WorkspaceTab = 'run-sheet' | 'notes' | 'player-facing' | 'attachments';
@@ -98,6 +104,7 @@ export function SessionPlan({
   session,
   onAuthoringChange,
   onSaveDraft,
+  onRestorePlan,
   isSaving = false,
   model,
   onCapability,
@@ -111,6 +118,8 @@ export function SessionPlan({
   isDirty = false,
   publishState = 'idle',
   activateState = 'idle',
+  syncVersion = 0,
+  invalidStepId,
 }: SessionPlanProps) {
   const sectionContext = useContext(SectionContext);
   const [libraryTab, setLibraryTab] = useState<'campaign' | 'compendium'>(
@@ -148,6 +157,16 @@ export function SessionPlan({
 
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+
+  useEffect(() => {
+    if (!syncVersion) return;
+    setSteps(model.steps);
+    setChecklist(model.checklist);
+    setVisibility(model.authoring?.defaultVisibility ?? 'dm-only');
+    setNotes(model.notes);
+    setPlayerFacing(model.playerFacing);
+    setAttachments(model.attachments);
+  }, [syncVersion, model]);
 
   const libraryObjects =
     libraryTab === 'campaign' ? model.recentObjects : model.compendiumObjects;
@@ -416,7 +435,7 @@ export function SessionPlan({
     const reminder: SessionStepViewModel = {
       command: 'Reminder',
       durationMinutes: 5,
-      id: `temporary-step-${steps.length + 1}`,
+      id: crypto.randomUUID(),
       title: 'Check in with the party before the final scene',
       track: 'main',
       visibility,
@@ -448,8 +467,18 @@ export function SessionPlan({
   }
 
   function editStep(stepId: string, patch: Partial<SessionStepViewModel>) {
+    const resolvedPatch =
+      patch.encounterId && !patch.encounterMonsters && bundle
+        ? {
+            ...patch,
+            encounterMonsters: resolveEncounterMonsters(
+              bundle,
+              patch.encounterId,
+            ),
+          }
+        : patch;
     const next = steps.map((step) =>
-      step.id === stepId ? { ...step, ...patch } : step,
+      step.id === stepId ? { ...step, ...resolvedPatch } : step,
     );
     setSteps(next);
     onStepsChange?.(next);
@@ -466,19 +495,26 @@ export function SessionPlan({
           : selectedObject.type === 'handout'
             ? 'share-handout'
             : 'reveal-entry';
+    const encounterMonsters =
+      selectedObject.type === 'encounter' && bundle
+        ? resolveEncounterMonsters(bundle, selectedObject.id)
+        : undefined;
 
     const newStep: SessionStepViewModel = {
       body: `Reference: ${selectedObject.title}`,
       command: cmd,
       durationMinutes: 10,
-      id: `inserted-step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: crypto.randomUUID(),
       objectId: selectedObject.id,
       referenceLabel: selectedObject.title,
       title: selectedObject.title,
       track: 'main',
       visibility,
       ...(selectedObject.type === 'encounter'
-        ? { encounterId: selectedObject.id }
+        ? {
+            encounterId: selectedObject.id,
+            ...(encounterMonsters?.length ? { encounterMonsters } : {}),
+          }
         : {}),
       ...(selectedObject.type === 'scene'
         ? { sceneTemplateId: selectedObject.id }
@@ -502,6 +538,10 @@ export function SessionPlan({
           : selectedObject.type === 'handout'
             ? 'share-handout'
             : 'reveal-entry';
+    const encounterMonsters =
+      selectedObject.type === 'encounter' && bundle
+        ? resolveEncounterMonsters(bundle, selectedObject.id)
+        : undefined;
 
     const next = steps.map((step) => {
       if (step.id !== selectedStepId) return step;
@@ -511,7 +551,10 @@ export function SessionPlan({
         objectId: selectedObject.id,
         referenceLabel: selectedObject.title,
         ...(selectedObject.type === 'encounter'
-          ? { encounterId: selectedObject.id }
+          ? {
+              encounterId: selectedObject.id,
+              ...(encounterMonsters?.length ? { encounterMonsters } : {}),
+            }
           : {}),
         ...(selectedObject.type === 'scene'
           ? { sceneTemplateId: selectedObject.id }
@@ -948,6 +991,21 @@ export function SessionPlan({
               role="status"
             >
               {publishMessage}
+              {publishState === 'error' && invalidStepId && (
+                <>
+                  {' '}
+                  <button
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setWorkspaceTab('run-sheet');
+                      setSelectedStepId(invalidStepId);
+                    }}
+                    type="button"
+                  >
+                    Jump to step
+                  </button>
+                </>
+              )}
             </p>
           )}
           <div className={styles.mobileActionsGroup}>
@@ -1210,6 +1268,21 @@ export function SessionPlan({
               role="status"
             >
               {publishMessage}
+              {publishState === 'error' && invalidStepId && (
+                <>
+                  {' '}
+                  <button
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setWorkspaceTab('run-sheet');
+                      setSelectedStepId(invalidStepId);
+                    }}
+                    type="button"
+                  >
+                    Jump to step
+                  </button>
+                </>
+              )}
             </p>
           )}
           <button
@@ -1292,6 +1365,49 @@ export function SessionPlan({
             kind="session"
             objectId={model.planId ?? model.sessionId ?? 'session-plan-1'}
             onClose={() => setIsHistoryOpen(false)}
+            onCommitRestore={
+              onRestorePlan ??
+              (model.sessionId
+                ? async (snapshot) => {
+                    const result = await effectiveContext.store.updateItem(
+                      'session',
+                      model.sessionId!,
+                      { plan: snapshot },
+                    );
+                    return result.ok
+                      ? { ok: true }
+                      : {
+                          ok: false,
+                          error: result.error ?? 'Failed to restore revision.',
+                        };
+                  }
+                : undefined)
+            }
+            onRestore={(snapshot) => {
+              const restored =
+                snapshot as Partial<import('@/demo/ashes-of-veyra/types').SessionPlan>;
+              if (Array.isArray(restored.readiness)) {
+                setChecklist(
+                  restored.readiness.map((item) => ({
+                    id: item.id,
+                    label: item.label,
+                    complete: Boolean(item.complete),
+                  })),
+                );
+              }
+              if (
+                restored.defaultVisibility === 'shared' ||
+                restored.defaultVisibility === 'dm-only'
+              ) {
+                setVisibility(restored.defaultVisibility);
+              }
+              if (Array.isArray(restored.notes)) {
+                setNotes(restored.notes.join('\n'));
+              }
+              if (typeof restored.playerFacingSummary === 'string') {
+                setPlayerFacing(restored.playerFacingSummary);
+              }
+            }}
             title={model.title}
           />
         </SectionContext.Provider>
@@ -1506,19 +1622,20 @@ function StepRow({
   const availableEntitiesForCmd = useMemo(() => {
     if (!availableEntities) return [];
     switch (cmdValue) {
-      case 'deploy-encounter': {
-        const filtered = availableEntities.filter(
-          (e) => e.type === 'encounter',
+      case 'deploy-encounter':
+        return availableEntities.filter(
+          (e) =>
+            e.type === 'encounter' &&
+            !e.id.startsWith('homebrew-') &&
+            !e.id.startsWith('srd-'),
         );
-        return filtered.length > 0 ? filtered : availableEntities;
-      }
       case 'open-scene': {
         const filtered = availableEntities.filter((e) => e.type === 'scene');
-        return filtered.length > 0 ? filtered : availableEntities;
+        return filtered.length > 0 ? filtered : [];
       }
       case 'share-handout': {
         const filtered = availableEntities.filter((e) => e.type === 'handout');
-        return filtered.length > 0 ? filtered : availableEntities;
+        return filtered.length > 0 ? filtered : [];
       }
       case 'reveal-entry': {
         const filtered = availableEntities.filter(

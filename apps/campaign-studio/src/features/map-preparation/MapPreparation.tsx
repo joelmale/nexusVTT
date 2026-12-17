@@ -816,6 +816,27 @@ export function MapPreparation({
                 style={{ background: 'var(--studio-surface-sunken, #2a2a2a)' }}
               />
             )}
+            {grid.enabled !== false && (
+              <div
+                aria-hidden="true"
+                className={`${styles.mapOverlay} ${grid.type === 'hex' ? styles.mapGridHex : styles.mapGridSquare}`}
+                data-grid-size={grid.size}
+                data-grid-type={grid.type}
+                data-testid="map-grid-overlay"
+                style={{
+                  backgroundPosition: `${grid.offsetX ?? 0}px ${grid.offsetY ?? 0}px`,
+                  backgroundSize: `${Math.max(16, Math.round(grid.size * 0.48))}px ${Math.max(16, Math.round(grid.size * 0.48))}px`,
+                }}
+              />
+            )}
+            {fogPreset !== 'clear' && (
+              <div
+                aria-hidden="true"
+                className={`${styles.mapOverlay} ${fogPreset === 'full' ? styles.mapFogFull : styles.mapFogPreview}`}
+                data-fog-preset={fogPreset}
+                data-testid="map-fog-overlay"
+              />
+            )}
             {mode === 'visibility' && (
               <div className={styles.visibilityBanner}>
                 Visibility Mode: Click a pin to toggle between Players and GM-only

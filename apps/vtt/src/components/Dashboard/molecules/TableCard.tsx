@@ -8,6 +8,7 @@ import { RoleRibbon } from '../atoms/RoleRibbon';
 import { WaxSeal } from '../atoms/WaxSeal';
 import { getPrepLine, getTableAction } from '../tableAction';
 import { formatRelative } from '@/utils/formatRelative';
+import { getCampaignStudioUrl } from '@/utils/productUrls';
 import Play from 'lucide-react/dist/esm/icons/play';
 
 const MAX_AVATARS = 5;
@@ -108,6 +109,7 @@ export const TableCard: React.FC<TableCardProps> = ({
       )}
 
       <div className="relative flex flex-col gap-1.5 mt-auto">
+        {isDm && <a href={getCampaignStudioUrl(table.id)} aria-label={`Prepare ${table.name} in Campaign Studio`}>Prepare</a>}
         {table.roster.length > 0 && (
           <ul
             aria-label="At the table"

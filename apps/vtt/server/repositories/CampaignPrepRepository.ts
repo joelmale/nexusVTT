@@ -818,12 +818,14 @@ export class CampaignPrepRepository extends BaseRepository {
       params.push(sessionId);
       query += ` AND "sessionId" = $2`;
     }
-    query += ` ORDER BY "createdAt" DESC LIMIT 1`;
+    query += sessionId ? ' LIMIT 1' : ' LIMIT 2';
 
     const result = await executor.query<SessionPlanActivationRecord>(
       query,
       params,
     );
+    if (!sessionId && result.rows.length > 1)
+      throw new SessionPlanActivationError('Multiple active runs. Select the connected table.', 'conflict');
     const activation = result.rows[0];
     if (!activation) return null;
 
@@ -1192,11 +1194,6 @@ export class CampaignPrepRepository extends BaseRepository {
         input.activationId,
         client,
       );
-      if (activation.status !== 'active')
-        throw new SessionPlanActivationError(
-          'Session is no longer active',
-          'inactive',
-        );
       const existing = await this.getObject(
         campaignId,
         input.requestId,
@@ -1231,6 +1228,8 @@ export class CampaignPrepRepository extends BaseRepository {
           );
         return { id: existing.id };
       }
+      if (activation.status !== 'active')
+        throw new SessionPlanActivationError('Session is no longer active', 'inactive');
       const pinned = await this.getRevision(
         activation.sessionPlanId,
         activation.planRevision,

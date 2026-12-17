@@ -277,6 +277,19 @@ export function useBundleStore(): BundleStoreState {
   );
 
   const baseBundle = base.status === 'ready' ? base.bundle : undefined;
+
+  const getLatestBundle = useCallback((): CampaignFixtureBundle => {
+    const current = controllerRef.current;
+    if (current?.getLatestBundle) return current.getLatestBundle();
+    return snapshot?.bundle ?? baseBundle!;
+  }, [snapshot?.bundle, baseBundle]);
+
+  const getSessionRevisions = useCallback((sessionId: string) => {
+    const current = controllerRef.current;
+    return current?.getSessionRevisions
+      ? current.getSessionRevisions(sessionId)
+      : {};
+  }, []);
   const store = useMemo<BundleStore | undefined>(() => {
     if (!baseBundle) return undefined;
     if (!controller) return createReadOnlyStore(baseBundle);
@@ -294,6 +307,8 @@ export function useBundleStore(): BundleStoreState {
       restoreItem,
       getBacklinks,
       togglePin,
+      getLatestBundle,
+      getSessionRevisions,
     };
   }, [
     baseBundle,
@@ -307,6 +322,8 @@ export function useBundleStore(): BundleStoreState {
     restoreItem,
     getBacklinks,
     togglePin,
+    getLatestBundle,
+    getSessionRevisions,
   ]);
 
   if (base.status !== 'ready') return base;

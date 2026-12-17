@@ -156,6 +156,38 @@
   width: 100%;
 }
 
+.mapOverlay {
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.mapGridSquare {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px);
+  opacity: 0.5;
+}
+
+.mapGridHex {
+  background-image:
+    linear-gradient(30deg, rgba(255, 255, 255, 0.2) 12%, transparent 12.5%, transparent 87%, rgba(255, 255, 255, 0.2) 87.5%, rgba(255, 255, 255, 0.2)),
+    linear-gradient(150deg, rgba(255, 255, 255, 0.2) 12%, transparent 12.5%, transparent 87%, rgba(255, 255, 255, 0.2) 87.5%, rgba(255, 255, 255, 0.2));
+  opacity: 0.5;
+}
+
+.mapFogPreview {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(9, 13, 22, 0.22) 0%,
+    rgba(9, 13, 22, 0.56) 100%
+  );
+}
+
+.mapFogFull {
+  background: rgba(9, 13, 22, 0.55);
+}
+
 .mapPin {
   align-items: center;
   background: var(--pin-color, var(--studio-positive));

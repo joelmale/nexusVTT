@@ -1,10 +1,14 @@
 import '@testing-library/jest-dom/vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 
+import {
+  createEmptyBundle,
+  type CampaignFixtureBundle,
+} from '@/demo/fixture-registry';
 import { CampaignContext } from '@/features/campaigns/CampaignContext';
 import { CapabilityNoticeProvider } from '@/features/capability-notice';
 import { ServerBackendContext } from '@/features/section-shell/ServerBackendContext';
@@ -403,5 +407,410 @@ describe('SessionPlanRoute', () => {
     expect(
       screen.getAllByRole('button', { name: /publish plan/i })[0],
     ).toBeInTheDocument();
+  });
+});
+
+describe('SessionPlanRoute conflicting save reconciliation (CS-INT-09)', () => {
+  const initialPlan: import('@/demo/ashes-of-veyra/types').SessionPlan = {
+    version: 1,
+    defaultVisibility: 'dm-only',
+    revision: 1,
+    lastEdited: 'Dec 16, 2026',
+    estimatedMinutes: 15,
+    readiness: [{ id: 'ready-1', label: 'Review map', complete: false }],
+    dependencies: [],
+    steps: [
+      {
+        id: 'step-beat-1',
+        order: 1,
+        kind: 'note',
+        track: 'main',
+        title: 'Opening scene beat',
+        durationMinutes: 15,
+        visibility: 'dm-only',
+        body: 'Original body',
+      },
+    ],
+    notes: [],
+    playerFacingSummary: '',
+    attachments: [],
+  };
+
+  function makeServerBundle(
+    plan: import('@/demo/ashes-of-veyra/types').SessionPlan,
+  ): CampaignFixtureBundle {
+    const campaignId = '11111111-1111-4111-8111-111111111111';
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const base = createEmptyBundle({
+      id: campaignId,
+      name: 'Conflict Test Campaign',
+      description: 'Testing co-DM saves',
+      role: 'owner',
+      createdAt: '2026-12-16T00:00:00.000Z',
+      updatedAt: '2026-12-16T00:00:00.000Z',
+      edition: '2024',
+      mode: 'campaign',
+    });
+    return {
+      ...base,
+      source: 'server',
+      campaign: {
+        ...base.campaign,
+        status: 'active',
+        currentSessionId: sessionId,
+        sessionIds: [sessionId],
+      },
+      sessions: [
+        {
+          id: sessionId,
+          campaignId,
+          actId: '',
+          number: 1,
+          title: 'Two-Writer Session',
+          status: 'planned',
+          summary: '',
+          durationHours: 2,
+          partyLevel: 3,
+          tags: [],
+          questIds: [],
+          npcIds: [],
+          factionIds: [],
+          locationIds: [],
+          encounterIds: [],
+          clueIds: [],
+          handoutIds: [],
+          planId: '33333333-3333-4333-8333-333333333333',
+          plan,
+        },
+      ],
+    };
+  }
+
+  function renderServerRoute(
+    controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController,
+  ) {
+    const campaignId = '11111111-1111-4111-8111-111111111111';
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const activeCampaign = {
+      id: campaignId,
+      name: 'Conflict Test Campaign',
+      description: 'Testing co-DM saves',
+      role: 'owner' as const,
+      createdAt: '2026-12-16T00:00:00.000Z',
+      updatedAt: '2026-12-16T00:00:00.000Z',
+      edition: '2024',
+      mode: 'campaign' as const,
+    };
+
+    return render(
+      <MemoryRouter
+        initialEntries={[`/campaigns/${campaignId}/sessions/${sessionId}/plan`]}
+      >
+        <CampaignContext.Provider
+          value={{
+            activeCampaign,
+            campaigns: [activeCampaign],
+            createCampaign: vi.fn(),
+            isDemoCampaign: false,
+            reload: vi.fn(),
+            rememberCampaign: vi.fn(),
+            state: 'ready',
+          }}
+        >
+          <ServerBackendContext.Provider
+            value={{
+              createServerBundleStore: () => controller,
+              seedFromFixture: vi.fn(),
+            }}
+          >
+            <CapabilityNoticeProvider>
+              <StudioNavigationProvider>
+                <Routes>
+                  <Route
+                    element={<SessionPlanRoute />}
+                    path="/campaigns/:campaignId/sessions/:sessionId/plan"
+                  />
+                </Routes>
+              </StudioNavigationProvider>
+            </CapabilityNoticeProvider>
+          </ServerBackendContext.Provider>
+        </CampaignContext.Provider>
+      </MemoryRouter>,
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(campaignPrepApi.fetchSessionPlanStatus).mockResolvedValue({
+      isActivated: false,
+      planId: '33333333-3333-4333-8333-333333333333',
+      published: false,
+      status: 'draft',
+    });
+  });
+
+  it.each(['save draft', 'publish plan'])('preserves a collaborator note and beat after a 409 during %s', async (action) => {
+    const user = userEvent.setup();
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const planId = '33333333-3333-4333-8333-333333333333';
+    const remotePlan: import('@/demo/ashes-of-veyra/types').SessionPlan = {
+      ...structuredClone(initialPlan),
+      revision: 2,
+      notes: ['Private note from co-DM'],
+      steps: [...initialPlan.steps, {
+        ...initialPlan.steps[0]!, id: 'remote-beat', title: 'Remote discovery',
+        kind: 'reminder', order: initialPlan.steps.length + 1,
+      }],
+    };
+
+    let currentSessionRev = 1;
+    let currentPlanRev = 1;
+    let currentBundle = makeServerBundle(structuredClone(initialPlan));
+    const submittedUpdates: Array<{
+      plan: import('@/demo/ashes-of-veyra/types').SessionPlan;
+      expectedSessionRevision?: number;
+      expectedPlanRevision?: number;
+    }> = [];
+
+    const controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController =
+      {
+        load: vi.fn(async () => currentBundle),
+        getLatestBundle: () => currentBundle,
+        getSessionRevisions: (id: string) =>
+          id === sessionId
+            ? {
+                sessionRevision: currentSessionRev,
+                planRevision: currentPlanRev,
+                planId,
+              }
+            : {},
+        updateItem: vi.fn(async (_kind, _id, patch) => {
+          const submittedPlan =
+            patch.plan as import('@/demo/ashes-of-veyra/types').SessionPlan;
+          const expSessionRev = patch.expectedSessionRevision as
+            | number
+            | undefined;
+          const expPlanRev = patch.expectedPlanRevision as number | undefined;
+          submittedUpdates.push({
+            plan: structuredClone(submittedPlan),
+            expectedSessionRevision: expSessionRev,
+            expectedPlanRevision: expPlanRev,
+          });
+          // Remote collaborator already saved revision 2 before first Save attempt
+          if (submittedUpdates.length === 1) {
+            currentSessionRev = 2;
+            currentPlanRev = 2;
+            currentBundle = makeServerBundle(structuredClone(remotePlan));
+            return {
+              ok: false,
+              conflict: true,
+              error: 'conflict',
+            };
+          }
+          currentSessionRev = 3;
+          currentPlanRev = 3;
+          currentBundle = makeServerBundle({
+            ...structuredClone(submittedPlan),
+            revision: 3,
+          });
+          return { ok: true, bundle: currentBundle };
+        }),
+        addItem: vi.fn(),
+        removeItem: vi.fn(),
+        restoreItem: vi.fn(),
+        getBacklinks: vi.fn(async () => []),
+        togglePin: vi.fn(),
+      };
+
+    renderServerRoute(controller);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Session 1 - Two-Writer Session/i }),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('tab', { name: /player facing/i }));
+    const teaserBox = screen.getByRole('textbox', { name: /player facing/i });
+    await user.type(teaserBox, 'Teaser from owner');
+
+    vi.mocked(campaignPrepApi.fetchSessionPlanStatus).mockResolvedValue({
+      status: 'draft', published: false, planId, revision: 3,
+    });
+    await user.click(screen.getAllByRole('button', { name: new RegExp(action, 'i') })[0]);
+
+    await waitFor(() => {
+      expect(submittedUpdates.length).toBeGreaterThanOrEqual(2);
+    });
+
+    const lastWrite = submittedUpdates[submittedUpdates.length - 1]!;
+    expect(lastWrite.expectedPlanRevision).toBe(2);
+    expect(lastWrite.plan.notes).toEqual(['Private note from co-DM']);
+    if (action === 'publish plan') {
+      await waitFor(() => expect(campaignPrepApi.publishSessionPlan).toHaveBeenCalledWith(
+        expect.objectContaining({
+          revision: 3,
+          steps: expect.arrayContaining([expect.objectContaining({ id: 'remote-beat' })]),
+        }),
+      ));
+    }
+    expect(lastWrite.plan.playerFacingSummary).toBe('Teaser from owner');
+  });
+
+  it('preserves remote edits when focus refresh happens after local edit and before Save', async () => {
+    const user = userEvent.setup();
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const planId = '33333333-3333-4333-8333-333333333333';
+    const remotePlan: import('@/demo/ashes-of-veyra/types').SessionPlan = {
+      ...structuredClone(initialPlan),
+      revision: 2,
+      notes: ['Private note from co-DM'],
+    };
+
+    let currentSessionRev = 1;
+    let currentPlanRev = 1;
+    let currentBundle = makeServerBundle(structuredClone(initialPlan));
+    const submittedUpdates: Array<{
+      plan: import('@/demo/ashes-of-veyra/types').SessionPlan;
+      expectedPlanRevision?: number;
+    }> = [];
+
+    const controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController =
+      {
+        load: vi.fn(async () => currentBundle),
+        getLatestBundle: () => currentBundle,
+        getSessionRevisions: (id: string) =>
+          id === sessionId
+            ? {
+                sessionRevision: currentSessionRev,
+                planRevision: currentPlanRev,
+                planId,
+              }
+            : {},
+        updateItem: vi.fn(async (_kind, _id, patch) => {
+          const submittedPlan =
+            patch.plan as import('@/demo/ashes-of-veyra/types').SessionPlan;
+          submittedUpdates.push({
+            plan: structuredClone(submittedPlan),
+            expectedPlanRevision: patch.expectedPlanRevision as
+              | number
+              | undefined,
+          });
+          currentSessionRev = 3;
+          currentPlanRev = 3;
+          currentBundle = makeServerBundle({
+            ...structuredClone(submittedPlan),
+            revision: 3,
+          });
+          return { ok: true, bundle: currentBundle };
+        }),
+        addItem: vi.fn(),
+        removeItem: vi.fn(),
+        restoreItem: vi.fn(),
+        getBacklinks: vi.fn(async () => []),
+        togglePin: vi.fn(),
+      };
+
+    renderServerRoute(controller);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Session 1 - Two-Writer Session/i }),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('tab', { name: /player facing/i }));
+    const teaserBox = screen.getByRole('textbox', { name: /player facing/i });
+    await user.type(teaserBox, 'Teaser from owner');
+
+    // Simulate a background focus refresh delivering remote co-DM note r2
+    currentSessionRev = 2;
+    currentPlanRev = 2;
+    currentBundle = makeServerBundle(structuredClone(remotePlan));
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 20_000);
+    try {
+      window.dispatchEvent(new Event('focus'));
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    await waitFor(() => {
+      expect(controller.load).toHaveBeenCalledTimes(2);
+    });
+
+    await user.click(screen.getAllByRole('button', { name: /save draft/i })[0]);
+
+    await waitFor(() => {
+      expect(submittedUpdates.length).toBeGreaterThanOrEqual(1);
+    });
+
+    const lastWrite = submittedUpdates[submittedUpdates.length - 1]!;
+    expect(lastWrite.plan.notes).toEqual(['Private note from co-DM']);
+    expect(lastWrite.plan.playerFacingSummary).toBe('Teaser from owner');
+  });
+
+  it('opens ConflictDialog when both collaborators modified the same field instead of overwriting', async () => {
+    const user = userEvent.setup();
+    const sessionId = '22222222-2222-4222-8222-222222222222';
+    const planId = '33333333-3333-4333-8333-333333333333';
+    const remotePlan: import('@/demo/ashes-of-veyra/types').SessionPlan = {
+      ...structuredClone(initialPlan),
+      revision: 2,
+      playerFacingSummary: 'Teaser from co-DM',
+    };
+
+    let currentSessionRev = 1;
+    let currentPlanRev = 1;
+    let currentBundle = makeServerBundle(structuredClone(initialPlan));
+    let writeAttempts = 0;
+
+    const controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController =
+      {
+        load: vi.fn(async () => currentBundle),
+        getLatestBundle: () => currentBundle,
+        getSessionRevisions: (id: string) =>
+          id === sessionId
+            ? {
+                sessionRevision: currentSessionRev,
+                planRevision: currentPlanRev,
+                planId,
+              }
+            : {},
+        updateItem: vi.fn(async () => {
+          writeAttempts += 1;
+          currentSessionRev = 2;
+          currentPlanRev = 2;
+          currentBundle = makeServerBundle(structuredClone(remotePlan));
+          return { ok: false, conflict: true, error: 'conflict' };
+        }),
+        addItem: vi.fn(),
+        removeItem: vi.fn(),
+        restoreItem: vi.fn(),
+        getBacklinks: vi.fn(async () => []),
+        togglePin: vi.fn(),
+      };
+
+    renderServerRoute(controller);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Session 1 - Two-Writer Session/i }),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('tab', { name: /player facing/i }));
+    await user.type(
+      screen.getByRole('textbox', { name: /player facing/i }),
+      'Teaser from owner',
+    );
+    await user.click(screen.getAllByRole('button', { name: /save draft/i })[0]);
+
+    const dialog = await screen.findByRole('alertdialog', {
+      name: /this entry changed elsewhere/i,
+    });
+    expect(within(dialog).getByText('Teaser from co-DM')).toBeInTheDocument();
+    expect(within(dialog).getByText('Teaser from owner')).toBeInTheDocument();
+    // Must not auto-retry over a same-field conflict
+    expect(writeAttempts).toBe(1);
   });
 });

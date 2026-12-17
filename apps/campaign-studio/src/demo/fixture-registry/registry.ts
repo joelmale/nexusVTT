@@ -202,7 +202,7 @@ export function createEmptyBundle(
     subtitle: summary.description ?? '',
     premise: summary.description ?? '',
     ruleset: 'D&D 5e',
-    edition: '2024',
+    edition: summary.edition === '2014' ? '2014' : '2024',
     lifecycle: 'draft',
     tier: 'tier-1',
     tags: [],

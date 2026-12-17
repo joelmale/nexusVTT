@@ -138,7 +138,12 @@ export function MentionTextarea({
       } else if (kind === 'location') {
         draft = { ...draft, name, type: 'settlement', description: '' };
       } else if (kind === 'item') {
-        draft = { ...draft, name, rarity: 'common', type: 'gear' };
+        draft = {
+          ...draft,
+          name,
+          rarity: 'common',
+          itemType: 'adventuring_gear',
+        };
       }
 
       const res = await store.addItem(kind, draft);

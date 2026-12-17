@@ -262,3 +262,288 @@ test('Studio toolkit persists compendium items with a holder, inbox notes, and o
     await identity.dispose();
   }
 });
+
+test('SessionPlan reconciles 409 conflict without losing collaborator private notes (CS-INT-09)', async ({
+  context,
+  page,
+  diagnostics,
+}) => {
+  test.skip(!hasManagedSmokeStack(), 'Requires npm run test:e2e.');
+  const identity = await createTestIdentity(context);
+  try {
+    const campaignRes = await context.request.post('/api/campaigns', {
+      data: { name: 'Two-writer conflict smoke', edition: '2024', mode: 'campaign' },
+    });
+    expect(campaignRes.status()).toBe(201);
+    const campaign: { id: string } = await campaignRes.json();
+
+    const sessionId = randomUUID();
+    const planId = randomUUID();
+    const now = new Date().toISOString();
+    const initialPlan = {
+      id: planId,
+      sessionId,
+      campaignId: campaign.id,
+      title: 'Session 1 - Conflict Test',
+      schemaVersion: 1,
+      revision: 1,
+      status: 'draft',
+      createdAt: now,
+      updatedAt: now,
+      dependencies: [],
+      steps: [
+        {
+          id: randomUUID(),
+          title: 'Initial reminder',
+          estimatedMinutes: 10,
+          visibility: 'dm-only',
+          track: 'main',
+          type: 'reminder',
+          text: 'Initial beat',
+        },
+      ],
+      authoring: {
+        version: 1,
+        revision: 1,
+        lastEdited: 'Dec 16, 2026',
+        estimatedMinutes: 10,
+        readiness: [],
+        dependencies: [],
+        notes: [],
+        playerFacingSummary: '',
+        attachments: [],
+        defaultVisibility: 'dm-only',
+        steps: [
+          {
+            id: randomUUID(),
+            order: 1,
+            kind: 'reminder',
+            track: 'main',
+            title: 'Initial reminder',
+            durationMinutes: 10,
+            visibility: 'dm-only',
+            body: 'Initial beat',
+          },
+        ],
+      },
+    };
+    const initialSession = campaignEntrySchema.parse({
+      id: sessionId,
+      campaignId: campaign.id,
+      kind: 'session',
+      title: 'Conflict Test',
+      revision: 1,
+      schemaVersion: 1,
+      visibility: 'dm-only',
+      content: {
+        format: 'lexical',
+        schemaVersion: 1,
+        value: {
+          root: { type: 'root', children: [] },
+          nexusStudio: {
+            v: 1,
+            fields: {
+              number: 1,
+              title: 'Conflict Test',
+              status: 'planned',
+              summary: '',
+              partyLevel: 3,
+              tags: [],
+              questIds: [],
+              npcIds: [],
+              factionIds: [],
+              locationIds: [],
+              encounterIds: [],
+              clueIds: [],
+              handoutIds: [],
+              planId,
+            },
+          },
+        },
+      },
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const authoringPut1 = await context.request.put(
+      `/api/campaigns/${campaign.id}/prep/sessions/${sessionId}/authoring`,
+      {
+        data: {
+          session: initialSession,
+          plan: initialPlan,
+          requestId: randomUUID(),
+        },
+      },
+    );
+    expect(authoringPut1.ok(), await authoringPut1.text()).toBe(true);
+
+    await page.goto(`/codex-dm/campaigns/${campaign.id}/sessions/${sessionId}/plan`);
+    await page.getByRole('tab', { name: 'Player Facing', exact: true }).click();
+    await page
+      .getByRole('textbox', { name: 'Player Facing', exact: true })
+      .fill('Owner player teaser');
+
+    // Remote collaborator saves private notes r2 before owner clicks Save draft
+    const authoringPut2 = await context.request.put(
+      `/api/campaigns/${campaign.id}/prep/sessions/${sessionId}/authoring`,
+      {
+        data: {
+          session: { ...initialSession, revision: 2, updatedAt: new Date().toISOString() },
+          plan: {
+            ...initialPlan,
+            revision: 2,
+            updatedAt: new Date().toISOString(),
+            authoring: {
+              ...initialPlan.authoring,
+              revision: 2,
+              notes: ['Private note from co-DM'],
+            },
+          },
+          expectedSessionRevision: 1,
+          expectedPlanRevision: 1,
+          requestId: randomUUID(),
+        },
+      },
+    );
+    expect(authoringPut2.ok(), await authoringPut2.text()).toBe(true);
+
+    await page.getByRole('button', { name: 'Save draft', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { name: 'Revision 3', exact: true }),
+    ).toBeVisible();
+
+    await page.reload();
+    await page.getByRole('tab', { name: 'Session Notes', exact: true }).click();
+    await expect(
+      page.getByRole('textbox', { name: 'Session Notes', exact: true }),
+    ).toHaveValue('Private note from co-DM');
+    await page.getByRole('tab', { name: 'Player Facing', exact: true }).click();
+    await expect(
+      page.getByRole('textbox', { name: 'Player Facing', exact: true }),
+    ).toHaveValue('Owner player teaser');
+
+    expect(diagnostics.pageErrors).toEqual([]);
+  } finally {
+    await identity.dispose();
+  }
+});
+
+test('Studio persists encounter policies, quick-rolled NPC CR/portrait/alignment, and real revision history restore (CSA-26, CSA-27, CSA-42, CSA-43, CSA-49)', async ({
+  context,
+  page,
+  diagnostics,
+}) => {
+  test.skip(!hasManagedSmokeStack(), 'Requires npm run test:e2e.');
+  test.setTimeout(120_000);
+  const identity = await createTestIdentity(context);
+  try {
+    const campaignRes = await context.request.post('/api/campaigns', {
+      data: { name: 'Phase 2 Authoring Persistence Smoke', edition: '2024', mode: 'campaign' },
+    });
+    expect(campaignRes.status()).toBe(201);
+    const campaign: { id: string } = await campaignRes.json();
+
+    // 1. Encounter policies & spaced customName (CSA-26, CSA-27)
+    await page.goto(`/codex-dm/campaigns/${campaign.id}/encounters`);
+    await page.getByRole('button', { name: /Add encounter/i }).click();
+    await page.getByLabel('Add encounter name', { exact: true }).fill('Pier Ambush');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 2, name: 'Pier Ambush' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('HP Policy').selectOption('roll-on-deploy');
+    await page.getByLabel('Initiative Policy').selectOption('group');
+    await page.getByLabel('Find a monster').fill('goblin');
+    await page.getByRole('button', { name: 'Add Goblin', exact: true }).click();
+    const customNameInput = page.getByLabel('Custom name for Goblin');
+    await customNameInput.fill('Goblin Boss');
+    await page.getByLabel('Faction for Goblin').selectOption('neutral');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+
+    await page.reload();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(page.getByLabel('HP Policy')).toHaveValue('roll-on-deploy');
+    await expect(page.getByLabel('Initiative Policy')).toHaveValue('group');
+    await expect(page.getByLabel('Custom name for Goblin')).toHaveValue('Goblin Boss');
+    await expect(page.getByLabel('Faction for Goblin')).toHaveValue('neutral');
+
+    // 2. Quick-rolled NPC alignment + portraitUrl + CR (CSA-42, CSA-43)
+    await page.goto(`/codex-dm/campaigns/${campaign.id}/npcs`);
+    await page.getByRole('button', { name: /Quick Roll NPC/i }).click();
+    await page.getByRole('button', { name: 'Add to Campaign', exact: true }).click();
+    await expect(page).toHaveURL(/\/npcs\/[^/]+$/);
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editForm = page.getByRole('form', { name: 'Edit form' });
+    const alignmentInput = editForm.getByLabel('Alignment');
+    const rolledAlignment = await alignmentInput.inputValue();
+    expect(rolledAlignment.trim()).not.toBe('');
+    expect(rolledAlignment.trim()).not.toMatch(/^\d+$/);
+
+    await editForm.getByLabel('Portrait URL').fill('https://cdn.example.com/npc.png');
+    await editForm.getByLabel('CR', { exact: true }).fill('2');
+    const npcPut = page.waitForResponse(
+      (res) => res.url().includes('/prep/objects/') && res.request().method() === 'PUT',
+    );
+    await editForm.getByLabel('CR', { exact: true }).press('Tab');
+    expect((await npcPut).ok()).toBe(true);
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText('CR 2', { exact: true })).toBeVisible();
+    await expect(
+      page.locator('img[src="https://cdn.example.com/npc.png"]').first(),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await expect(editForm.getByLabel('Alignment')).toHaveValue(rolledAlignment);
+
+    // 3. Real revision history diff & restore (CSA-49)
+    await page.goto(`/codex-dm/campaigns/${campaign.id}/world`);
+    await page.getByRole('button', { name: /Add location/i }).click();
+    await page.getByLabel('Add location name', { exact: true }).fill('Smuggler Cove');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 2, name: 'Smuggler Cove' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Summary', exact: true }).fill('v1 rocky inlet');
+    const putV2 = page.waitForResponse(
+      (res) => res.url().includes('/prep/objects/') && res.request().method() === 'PUT',
+    );
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    expect((await putV2).ok()).toBe(true);
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByRole('textbox', { name: 'Summary', exact: true }).fill('v2 fortified dock');
+    const putV3 = page.waitForResponse(
+      (res) => res.url().includes('/prep/objects/') && res.request().method() === 'PUT',
+    );
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    expect((await putV3).ok()).toBe(true);
+    await expect(page.getByRole('button', { name: 'Edit', exact: true })).toBeVisible();
+
+    await page.reload();
+    const locationDetail = page.getByRole('article', { name: 'Smuggler Cove' });
+    await expect(locationDetail.getByText('v2 fortified dock')).toBeVisible();
+
+    await page.getByRole('button', { name: 'View revision history' }).click();
+    const historyDialog = page.getByRole('dialog');
+    await historyDialog.getByRole('button', { name: /Rev #2\b/ }).click();
+    await expect(historyDialog.getByText('v1 rocky inlet')).toBeVisible();
+    const restorePut = page.waitForResponse(
+      (res) => res.url().includes('/prep/objects/') && res.request().method() === 'PUT',
+    );
+    await historyDialog.getByRole('button', { name: 'Restore Rev #2', exact: true }).click();
+    expect((await restorePut).ok()).toBe(true);
+
+    await page.reload();
+    await expect(locationDetail.getByText('v1 rocky inlet')).toBeVisible();
+    await expect(page.getByText('v2 fortified dock')).toHaveCount(0);
+
+    expect(diagnostics.pageErrors).toEqual([]);
+  } finally {
+    await identity.dispose();
+  }
+});

@@ -203,9 +203,16 @@ export class CampaignPrepClient {
   async getCampaignEntry(
     campaignId: string,
     entryId: string,
+    revision?: number,
   ): Promise<CampaignEntryResponse> {
+    const query =
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 1
+        ? `?revision=${revision}`
+        : '';
     const res = await fetch(
-      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(entryId)}`,
+      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(entryId)}${query}`,
       {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -214,6 +221,11 @@ export class CampaignPrepClient {
 
     if (!res.ok) {
       const errorText = await res.text().catch(() => 'Request failed');
+      if (res.status === 404 && query) {
+        throw new Error(
+          `Pinned revision r${revision} of this campaign entry is unavailable. View latest in Studio before re-publishing.`,
+        );
+      }
       throw new Error(
         `Failed to fetch campaign entry (${res.status}): ${errorText}`,
       );

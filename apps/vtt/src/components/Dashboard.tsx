@@ -375,8 +375,13 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
         body.error || `Failed to create campaign (HTTP ${res.status})`,
       );
     }
+    const created: unknown = await res.json();
     setCampaignModalOpen(false);
-    await fetchDashboardData();
+    if (created && typeof created === 'object' && 'id' in created && typeof created.id === 'string') {
+      window.location.assign(getCampaignStudioUrl(created.id));
+    } else {
+      await fetchDashboardData();
+    }
   };
 
   const handleCreateCharacter = () => {

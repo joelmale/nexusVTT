@@ -339,7 +339,7 @@ describe('TableCard by role and status', () => {
     expect(card.getByText('Dungeon Master')).toBeInTheDocument();
     expect(card.getByText('Table open')).toBeInTheDocument();
     expect(
-      card.getByText('4 NPCs · 2 encounters · Next: The Amber Temple'),
+      card.getByText('4 NPCs · 2 encounters · Last edited session: The Amber Temple'),
     ).toBeInTheDocument();
     expect(card.getByText(/^Played 3 days ago$/)).toBeInTheDocument();
     expect(

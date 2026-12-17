@@ -87,7 +87,11 @@ function MapPreparationContent() {
       campaignId: String(bundle.campaignId),
       mapTitle: mapModel.title,
       assetId,
+      mapImagePath: mapModel.imagePath,
       pinLabel: selectedPin?.label,
+      grid: mapModel.grid,
+      lighting: mapModel.lighting,
+      fogPreset: { preset: mapModel.fogPreset },
     });
     await store.reload();
   };

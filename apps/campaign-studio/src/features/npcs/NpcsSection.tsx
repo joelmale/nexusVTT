@@ -48,6 +48,7 @@ function toDraft(npc: CampaignNpc): Record<string, unknown> {
     name: npc.name,
     role: npc.role,
     ancestry: npc.ancestry,
+    alignment: npc.alignment ?? '',
     motivation: npc.motivation,
     relationship: npc.relationship,
     tags: npc.tags.join(', '),
@@ -73,6 +74,7 @@ export function npcDraftToPatch(
     'name',
     'role',
     'ancestry',
+    'alignment',
     'motivation',
     'relationship',
   ]) {
@@ -271,6 +273,16 @@ function NpcDetail({ npc }: { npc: CampaignNpc }) {
             />
           </label>
           <label>
+            Alignment
+            <input
+              onChange={(event) =>
+                setDraft({ ...current, alignment: event.target.value })
+              }
+              placeholder="e.g. Chaotic Good"
+              value={String(current.alignment ?? '')}
+            />
+          </label>
+          <label>
             Portrait URL
             <input
               onChange={(event) =>
@@ -341,6 +353,16 @@ function NpcDetail({ npc }: { npc: CampaignNpc }) {
               }
               type="number"
               value={String(current.ac ?? '')}
+            />
+          </label>
+          <label>
+            CR
+            <input
+              onChange={(event) =>
+                setDraft({ ...current, cr: event.target.value })
+              }
+              placeholder="e.g. 1/4, 2, 5"
+              value={String(current.cr ?? '')}
             />
           </label>
           <label>
@@ -463,7 +485,7 @@ function NpcDetailContent({
         </div>
       ) : null}
       <p className={styles.subtitle}>
-        {[npc.role, npc.ancestry].filter(Boolean).join(' · ') ||
+        {[npc.role, npc.ancestry, npc.alignment].filter(Boolean).join(' · ') ||
           'No role or ancestry yet'}
       </p>
       {!isPlayerView && (npc.combatSummary || npc.statBlockRef) ? (

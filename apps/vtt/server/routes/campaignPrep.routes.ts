@@ -874,6 +874,8 @@ export function createCampaignPrepRouter({
         }
         return res.json(result);
       } catch (error) {
+        if (error instanceof SessionPlanActivationError)
+          return res.status(activationErrorStatus(error)).json({error: error.message});
         console.error('Failed to get active session plan:', error);
         return res
           .status(500)
