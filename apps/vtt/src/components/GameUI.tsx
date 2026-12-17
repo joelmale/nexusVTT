@@ -1,6 +1,7 @@
 import React, {
   useCallback,
   useEffect,
+  useRef,
   useState,
   useMemo,
   Suspense,
@@ -55,6 +56,7 @@ const DiceBox3D = React.lazy(() =>
 );
 
 function resolveObjectPanel(panelId: PanelId) {
+  registerDefaultPanels();
   const link = panelRegistry.getLink(panelId) || parseObjectPanelId(panelId);
   const definition = link && panelRegistry.getDefinition(link.kind);
   return link && definition
@@ -63,6 +65,7 @@ function resolveObjectPanel(panelId: PanelId) {
 }
 
 export const GameUI: React.FC = () => {
+  const [, setRegistryVersion] = useState(0);
   const activeScene = useActiveScene();
   const scenes = useScenes();
   const settings = useSettings();
@@ -137,9 +140,26 @@ export const GameUI: React.FC = () => {
     togglePanel('generator');
   }, [togglePanel]);
 
+  const panelsOpenedFromQueryRef = useRef(false);
   useEffect(() => {
     registerDefaultPanels();
+    return panelRegistry.subscribe(() => setRegistryVersion((v) => v + 1));
   }, []);
+
+  useEffect(() => {
+    if (!isHost || panelsOpenedFromQueryRef.current) return;
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('panel') === 'session-plan') {
+      panelsOpenedFromQueryRef.current = true;
+      const uiStore = useUIStackStore.getState();
+      if (uiStore.activePanels.includes('panel:session-plan:active')) {
+        uiStore.bringToFront('panel:session-plan:active');
+      } else {
+        selectPanel('panel:session-plan:active');
+      }
+    }
+  }, [isHost, selectPanel]);
 
   // Apply color scheme on mount and when it changes
   useEffect(() => {

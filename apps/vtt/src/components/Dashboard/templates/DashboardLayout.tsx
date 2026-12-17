@@ -3,6 +3,7 @@ import BookOpen from 'lucide-react/dist/esm/icons/book-open';
 import MapIcon from 'lucide-react/dist/esm/icons/map';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import Users from 'lucide-react/dist/esm/icons/users';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
 import type { CharacterRecord, LastTable, TableRecord } from '../types';
 import { Header } from '../organisms/Header';
 import { ActionBar } from '../organisms/ActionBar';
@@ -46,6 +47,9 @@ interface DashboardLayoutProps {
   onDeleteTable?: (table: TableRecord) => void;
   onCreateCampaign?: () => void;
   onOpenCampaignStudio?: () => void;
+  recentlyCreatedCampaign?: { id: string; name: string } | null;
+  onOpenCreatedTable?: (campaignId: string) => void;
+  onDismissCreated?: () => void;
 
   onPlayAs?: (hero: CharacterRecord) => void;
   onDeleteHero?: (hero: CharacterRecord) => void;
@@ -77,6 +81,9 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
   onDeleteTable,
   onCreateCampaign,
   onOpenCampaignStudio,
+  recentlyCreatedCampaign,
+  onOpenCreatedTable,
+  onDismissCreated,
 
   onPlayAs,
   onDeleteHero,
@@ -96,9 +103,19 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
 
   const continueTable = lastTable
     ? [...runs, ...joined].find(
-        (t) => t.id === lastTable.campaignId && t.role === lastTable.role,
+        (t) =>
+          t.id === lastTable.campaignId &&
+          t.role === lastTable.role &&
+          (t.role !== 'dm' || t.capabilities?.canRunTable !== false),
       )
     : undefined;
+
+  const ownedRuns = runs.filter(
+    (table) => table.capabilities?.canRunTable !== false,
+  );
+  const sharedRuns = runs.filter(
+    (table) => table.capabilities?.canRunTable === false,
+  );
 
   const tableNames = new Map(
     [...runs, ...joined].map((t) => [t.id, t.name] as const),
@@ -127,6 +144,45 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
         onJoinWithCode={onJoinWithCode}
         className="relative z-10"
       />
+
+      {recentlyCreatedCampaign && (
+        <section
+          aria-label="Campaign created"
+          role="status"
+          className="relative z-10 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-amber-500/60 bg-[#252a31] px-4 py-3"
+        >
+          <p className="text-sm font-serif text-[#f1e6d3]">
+            Created{' '}
+            <span className="font-bold">{recentlyCreatedCampaign.name}</span>.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={buildCampaignStudioUrl(recentlyCreatedCampaign.id)}
+              className="inline-flex items-center gap-1.5 rounded-sm bg-amber-500 px-3 py-1.5 text-xs font-bold text-[#121417] hover:bg-amber-400 transition-colors"
+            >
+              Prepare first session
+            </a>
+            {onOpenCreatedTable && (
+              <Button
+                variant="parchment"
+                onClick={() => onOpenCreatedTable(recentlyCreatedCampaign.id)}
+                className="text-xs"
+              >
+                Open table
+              </Button>
+            )}
+            {onDismissCreated && (
+              <Button
+                variant="ghost"
+                onClick={onDismissCreated}
+                className="text-xs"
+              >
+                Dismiss
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* Action Bar */}
       <ActionBar
@@ -167,7 +223,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
               <TableSection
                 title="Tables You Run"
                 icon={<BookOpen size={20} />}
-                tables={runs}
+                tables={ownedRuns}
                 heroes={heroes}
                 onAction={onOpenTable}
                 onEdit={onEditTable}
@@ -181,7 +237,7 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                         icon={<MapIcon size={14} />}
                         className="text-xs"
                       >
-                        Campaign Studio
+                        Browse Campaign Studio
                       </Button>
                     )}
                     {onCreateCampaign && (
@@ -203,6 +259,13 @@ export const DashboardLayout: React.FC<DashboardLayoutProps> = ({
                     </p>
                   ) : undefined
                 }
+              />
+
+              <TableSection
+                title="Shared with me"
+                icon={<BookOpen size={20} />}
+                tables={sharedRuns}
+                heroes={heroes}
               />
 
               <TableSection

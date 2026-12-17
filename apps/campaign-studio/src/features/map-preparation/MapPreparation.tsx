@@ -64,6 +64,9 @@ interface MapPreparationProps {
   editable?: boolean;
   /** Extra header buttons (e.g. Remove) rendered in the editor header. */
   headerActions?: ReactNode;
+  onRenameMap?: (nextTitle: string) => Promise<void> | void;
+  onDuplicateMap?: () => Promise<void> | void;
+  onDeleteMap?: () => Promise<void> | void;
 }
 
 type InspectorTab = 'details' | 'objects' | 'notes' | 'settings';
@@ -133,6 +136,9 @@ export function MapPreparation({
   onCreateLocation,
   editable = true,
   headerActions,
+  onRenameMap,
+  onDuplicateMap,
+  onDeleteMap,
 }: MapPreparationProps) {
   const [pins, setPins] = useState<MapPinViewModel[]>(model.pins);
   const [layers, setLayers] = useState<MapLayerViewModel[]>(model.layers);
@@ -163,6 +169,10 @@ export function MapPreparation({
   const [objectSearch, setObjectSearch] = useState('');
   const [sceneCreatedMessage, setSceneCreatedMessage] = useState<string | null>(null);
   const [isCreatingScene, setIsCreatingScene] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [renamingMap, setRenamingMap] = useState(false);
+  const [mapTitleDraft, setMapTitleDraft] = useState(model.title);
+  const [optionsError, setOptionsError] = useState<string | null>(null);
   const [isCreatingLocation, setIsCreatingLocation] = useState(false);
   const [newLocationName, setNewLocationName] = useState('');
   const [isSubmittingLocation, setIsSubmittingLocation] = useState(false);
@@ -597,18 +607,134 @@ export function MapPreparation({
                 <span className={styles.sceneNotice}>{sceneCreatedMessage}</span>
               )}
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h1>{model.title}</h1>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
+              {renamingMap ? (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const trimmed = mapTitleDraft.trim();
+                    if (!trimmed) return;
+                    setOptionsError(null);
+                    void Promise.resolve(
+                      onRenameMap
+                        ? onRenameMap(trimmed)
+                        : onSave?.({ title: trimmed }),
+                    )
+                      .then(() => setRenamingMap(false))
+                      .catch((err) =>
+                        setOptionsError(
+                          err instanceof Error ? err.message : 'Rename failed.',
+                        ),
+                      );
+                  }}
+                  style={{ display: 'flex', gap: '6px', alignItems: 'center' }}
+                >
+                  <input
+                    aria-label="Map title"
+                    onChange={(e) => setMapTitleDraft(e.target.value)}
+                    type="text"
+                    value={mapTitleDraft}
+                  />
+                  <button type="submit">Save</button>
+                  <button
+                    onClick={() => {
+                      setRenamingMap(false);
+                      setMapTitleDraft(model.title);
+                    }}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                </form>
+              ) : (
+                <h1>{model.title}</h1>
+              )}
               <button
+                aria-expanded={optionsOpen}
+                aria-haspopup="menu"
                 aria-label="Open map options"
                 className={styles.iconButton}
-                onClick={() => onCapability('map.options.open')}
+                onClick={() => {
+                  setOptionsError(null);
+                  setOptionsOpen((v) => !v);
+                }}
                 title="Map Options"
                 type="button"
               >
                 <MoreHorizontal size={14} />
               </button>
+              {optionsOpen && (
+                <div
+                  aria-label="Map options"
+                  role="menu"
+                  style={{
+                    position: 'absolute',
+                    top: '100%',
+                    left: 0,
+                    zIndex: 30,
+                    minWidth: '170px',
+                    background: 'var(--studio-surface-raised)',
+                    border: '1px solid var(--studio-border)',
+                    borderRadius: 'var(--studio-radius-control)',
+                    boxShadow: 'var(--studio-shadow-popover)',
+                    padding: '4px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  <button
+                    disabled={!editable}
+                    onClick={() => {
+                      setOptionsOpen(false);
+                      setMapTitleDraft(model.title);
+                      setRenamingMap(true);
+                    }}
+                    role="menuitem"
+                    type="button"
+                  >
+                    Rename map
+                  </button>
+                  {onDuplicateMap && (
+                    <button
+                      disabled={!editable}
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        setOptionsError(null);
+                        void Promise.resolve(onDuplicateMap()).catch((err) =>
+                          setOptionsError(
+                            err instanceof Error ? err.message : 'Duplicate failed.',
+                          ),
+                        );
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Duplicate map
+                    </button>
+                  )}
+                  {onDeleteMap && (
+                    <button
+                      disabled={!editable}
+                      onClick={() => {
+                        setOptionsOpen(false);
+                        setOptionsError(null);
+                        void Promise.resolve(onDeleteMap()).catch((err) =>
+                          setOptionsError(
+                            err instanceof Error ? err.message : 'Delete failed.',
+                          ),
+                        );
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Delete map
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
+            {optionsError ? <p role="alert">{optionsError}</p> : null}
           </div>
           <div className={styles.headerActions}>
             {onSave && saveStatus !== 'idle' ? (
@@ -943,10 +1069,11 @@ export function MapPreparation({
             <button
               className={mode === 'add-pin' ? styles.activeTool : ''}
               onClick={() => {
-                onCapability('map.pin.create');
-                if (editable) {
-                  setMode((m) => (m === 'add-pin' ? 'select' : 'add-pin'));
+                if (!editable) {
+                  onCapability('map.pin.create');
+                  return;
                 }
+                setMode((m) => (m === 'add-pin' ? 'select' : 'add-pin'));
               }}
               type="button"
             >
@@ -954,8 +1081,11 @@ export function MapPreparation({
             </button>
             <button
               onClick={() => {
-                onCapability('map.object.link');
-                if (editable && selectedPin) {
+                if (!editable) {
+                  onCapability('map.object.link');
+                  return;
+                }
+                if (selectedPin) {
                   setIsObjectModalOpen(true);
                 }
               }}

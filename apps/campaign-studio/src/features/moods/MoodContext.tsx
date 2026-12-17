@@ -19,7 +19,12 @@ import {
   saveLocalMood,
   type CampaignMood,
 } from './moodModel';
-import { MoodContext, type MoodContextValue } from './moodState';
+import {
+  MoodContext,
+  type CampaignMoodConfig,
+  type MoodContextValue,
+  type SetMoodPersistenceOption,
+} from './moodState';
 
 export interface MoodProviderProps {
   children: ReactNode;
@@ -27,13 +32,6 @@ export interface MoodProviderProps {
   campaignMood?: string | null;
   isEditable?: boolean;
 }
-
-export type SetMoodPersistenceOption =
-  | boolean
-  | {
-      saveAsCampaignDefault?: boolean;
-      persistToCampaign?: boolean;
-    };
 
 export function MoodProvider({
   children,
@@ -43,16 +41,25 @@ export function MoodProvider({
 }: MoodProviderProps) {
   const campaignContext = useContext(CampaignContext);
   const sectionContext = useContext(SectionContext);
+  const [syncedConfig, setSyncedConfig] = useState<CampaignMoodConfig | null>(
+    null,
+  );
 
-  const effectiveCampaignId =
-    campaignId ??
-    sectionContext?.bundle.catalog.campaign.id ??
-    campaignContext?.activeCampaign?.id;
+  const effectiveCampaignId = syncedConfig
+    ? syncedConfig.campaignId
+    : (campaignId ??
+      sectionContext?.bundle.catalog.campaign.id ??
+      campaignContext?.activeCampaign?.id);
   const propCampaignMood =
-    campaignMood !== undefined
-      ? campaignMood
-      : (sectionContext?.bundle.catalog.campaign.mood ??
-        campaignContext?.activeCampaign?.mood);
+    syncedConfig && syncedConfig.campaignMood !== undefined
+      ? syncedConfig.campaignMood
+      : campaignMood !== undefined
+        ? campaignMood
+        : (sectionContext?.bundle.catalog.campaign.mood ??
+          campaignContext?.activeCampaign?.mood);
+  const effectiveIsEditable = syncedConfig?.isEditable ?? isEditable;
+  const onCampaignMoodSaved =
+    syncedConfig?.onCampaignMoodSaved ?? sectionContext?.store?.reload;
 
   const [localMoodState, setLocalMoodState] = useState<{
     campaignId: string | undefined;
@@ -66,7 +73,6 @@ export function MoodProvider({
     baseMood: string | null | undefined;
     mood: CampaignMood;
   } | null>(null);
-  const [isMoodPickerOpen, setIsMoodPickerOpen] = useState(false);
 
   const localMood =
     localMoodState.campaignId === effectiveCampaignId
@@ -109,61 +115,26 @@ export function MoodProvider({
       saveLocalMood(nextMood, effectiveCampaignId);
       applyMoodToDocument(nextMood);
 
-      if (shouldPersist && isEditable && effectiveCampaignId) {
+      if (shouldPersist && effectiveIsEditable && effectiveCampaignId) {
         await updateCampaign(effectiveCampaignId, { mood: nextMood });
         setDefaultMoodOverride({
           campaignId: effectiveCampaignId,
           baseMood: propCampaignMood,
           mood: nextMood,
         });
-        saveLocalMood(nextMood, effectiveCampaignId);
-
-        if (
-          campaignContext?.activeCampaign &&
-          campaignContext.activeCampaign.id === effectiveCampaignId &&
-          !Object.isFrozen(campaignContext.activeCampaign)
-        ) {
-          campaignContext.activeCampaign.mood = nextMood;
-        }
-        if (campaignContext?.campaigns) {
-          for (const entry of campaignContext.campaigns) {
-            if (entry.id === effectiveCampaignId && !Object.isFrozen(entry)) {
-              entry.mood = nextMood;
-            }
-          }
-        }
-        if (
-          sectionContext?.bundle.catalog.campaign &&
-          sectionContext.bundle.catalog.campaign.id === effectiveCampaignId &&
-          !Object.isFrozen(sectionContext.bundle.catalog.campaign)
-        ) {
-          sectionContext.bundle.catalog.campaign.mood = nextMood;
-        }
-        if (
-          sectionContext?.bundle.campaign &&
-          sectionContext.bundle.campaign.id === effectiveCampaignId &&
-          !Object.isFrozen(sectionContext.bundle.campaign)
-        ) {
-          (
-            sectionContext.bundle.campaign as { mood?: CampaignMood }
-          ).mood = nextMood;
-        }
+        saveLocalMood(null, effectiveCampaignId);
+        setLocalMoodState({ campaignId: effectiveCampaignId, mood: null });
+        await campaignContext?.reload?.();
+        await onCampaignMoodSaved?.();
       }
     },
     [
       campaignContext,
       effectiveCampaignId,
-      isEditable,
+      effectiveIsEditable,
+      onCampaignMoodSaved,
       propCampaignMood,
-      sectionContext,
     ],
-  );
-
-  const openMoodPicker = useCallback(() => setIsMoodPickerOpen(true), []);
-  const closeMoodPicker = useCallback(() => setIsMoodPickerOpen(false), []);
-  const toggleMoodPicker = useCallback(
-    () => setIsMoodPickerOpen((prev) => !prev),
-    [],
   );
 
   const value = useMemo<MoodContextValue>(
@@ -171,20 +142,9 @@ export function MoodProvider({
       currentMood,
       activeOption,
       setMood,
-      isMoodPickerOpen,
-      openMoodPicker,
-      closeMoodPicker,
-      toggleMoodPicker,
+      setCampaignMoodConfig: setSyncedConfig,
     }),
-    [
-      currentMood,
-      activeOption,
-      setMood,
-      isMoodPickerOpen,
-      openMoodPicker,
-      closeMoodPicker,
-      toggleMoodPicker,
-    ],
+    [currentMood, activeOption, setMood],
   );
 
   return <MoodContext.Provider value={value}>{children}</MoodContext.Provider>;

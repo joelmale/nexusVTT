@@ -521,4 +521,17 @@ describe('AddRow', () => {
     await user.click(pinBtn);
     expect(togglePin).toHaveBeenCalledWith('npc-1');
   });
+
+  it('suppresses its local PlayerViewBanner when bannerHoisted is provided by SectionRoute (CSA-52)', async () => {
+    const { PlayerViewProvider } = await import('@/features/player-view/PlayerViewContext');
+    renderInSection(
+      <PlayerViewProvider bannerHoisted initialActive>
+        <Section />
+      </PlayerViewProvider>,
+      { store: { editable: true } },
+    );
+    expect(
+      screen.queryByRole('region', { name: 'Player view preview notice' }),
+    ).toBeNull();
+  });
 });

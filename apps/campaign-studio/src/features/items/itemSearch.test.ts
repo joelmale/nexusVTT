@@ -119,6 +119,27 @@ describe('itemSearch', () => {
       expect(combo[0].item.name).toBe('Flame Tongue');
     });
 
+    it('matches rarity strictly and normalizes hyphenated rarities like rarity:very-rare (CSA-30)', () => {
+      const items = [
+        ...mockItems,
+        {
+          id: 'item-vr',
+          name: 'Staff of Power',
+          itemType: 'wondrous_item',
+          rarity: 'very_rare',
+          requiresAttunement: true,
+          valueGp: 20000,
+        },
+      ];
+      expect(searchItems(items, 'rarity:rare').map((r) => r.item.name)).toEqual([
+        'Flame Tongue',
+        'Ring of Protection',
+      ]);
+      expect(
+        searchItems(items, 'rarity:very-rare').map((r) => r.item.name),
+      ).toEqual(['Staff of Power']);
+    });
+
     it('returns all items when query is empty', () => {
       const results = searchItems(mockItems, '');
       expect(results.length).toBe(mockItems.length);

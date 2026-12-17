@@ -155,6 +155,14 @@ describe('publishSessionPlan', () => {
           return json([{ id: CAMPAIGN_ID, name: input.campaignTitle }]);
         }
         if (path === '/api/user/dm-1/assets') return json({ assets: [] });
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/assets/custom-map-asset-456`) {
+          return json({
+            assetId: 'custom-map-asset-456',
+            url: '/users/co-dm/custom-map.png',
+            width: 1200,
+            height: 800,
+          });
+        }
         if (path.endsWith('/prep/objects') && !requestInit?.method) {
           return json({ objects: [] });
         }
@@ -455,8 +463,11 @@ describe('fetchSessionPlanStatus', () => {
             id: 'act-1',
             sessionId: 'sess-12',
             sessionPlanId: 'plan-101',
+            planRevision: 2,
+            currentStepIndex: 3,
             status: 'active',
           },
+          latestPublishedRevision: 4,
         });
       }
       throw new Error(`Unexpected path: ${path}`);
@@ -474,8 +485,65 @@ describe('fetchSessionPlanStatus', () => {
       revision: 4,
       published: true,
       activeSessionId: 'sess-12',
+      activeActivationId: 'act-1',
+      pinnedRevision: 2,
+      activeCurrentStepIndex: 3,
+      latestPublishedRevision: 4,
       isActivated: true,
     });
+  });
+
+  it('recovers active run metadata from /activations on 409 conflict', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      const path = String(url);
+      if (path === '/api/users/profile') return json({ id: 'dm-1' });
+      if (path.endsWith('/prep/objects?kind=session-plan')) {
+        return json({
+          objects: [
+            {
+              id: 'plan-101',
+              kind: 'session-plan',
+              title: input.planTitle,
+              currentRevision: 4,
+              status: 'ready',
+            },
+          ],
+        });
+      }
+      if (path.endsWith('/session-plans/active')) {
+        return json({ error: 'Multiple active runs' }, 409);
+      }
+      if (path.endsWith('/session-plans/activations')) {
+        return json({
+          activations: [
+            {
+              activation: {
+                id: 'act-2',
+                sessionPlanId: 'plan-101',
+                planRevision: 2,
+                sessionId: 'ROOM2',
+                currentStepIndex: 4,
+                status: 'active',
+              },
+              planTitle: input.planTitle,
+              latestPublishedRevision: 4,
+            },
+          ],
+        });
+      }
+      throw new Error(`Unexpected path: ${path}`);
+    });
+
+    const status = await fetchSessionPlanStatus({
+      campaignId: CAMPAIGN_ID,
+      planTitle: input.planTitle,
+    });
+
+    expect(status.isActivated).toBe(true);
+    expect(status.activeActivationId).toBe('act-2');
+    expect(status.pinnedRevision).toBe(2);
+    expect(status.latestPublishedRevision).toBe(4);
+    expect(status.activeRuns).toHaveLength(1);
   });
 
   it('strips raw mention tokens from player-facing published notes, handouts, and reminders', async () => {
@@ -525,6 +593,14 @@ describe('fetchSessionPlanStatus', () => {
           return json([{ id: CAMPAIGN_ID, name: input.campaignTitle }]);
         }
         if (path === '/api/user/dm-1/assets') return json({ assets: [] });
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/assets/custom-map-asset-456`) {
+          return json({
+            assetId: 'custom-map-asset-456',
+            url: '/users/co-dm/custom-map.png',
+            width: 1200,
+            height: 800,
+          });
+        }
         if (path.endsWith('/prep/objects') && !requestInit?.method) {
           return json({ objects: [] });
         }
@@ -698,6 +774,14 @@ describe('activateSessionPlan', () => {
           return json([{ id: CAMPAIGN_ID, name: input.campaignTitle }]);
         }
         if (path === '/api/user/dm-1/assets') return json({ assets: [] });
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/assets/custom-map-asset-456`) {
+          return json({
+            assetId: 'custom-map-asset-456',
+            url: '/users/co-dm/custom-map.png',
+            width: 1200,
+            height: 800,
+          });
+        }
         if (path.endsWith('/prep/objects') && !requestInit?.method) {
           return json({
             objects: [
@@ -781,6 +865,14 @@ describe('activateSessionPlan', () => {
           return json([{ id: CAMPAIGN_ID, name: input.campaignTitle }]);
         }
         if (path === '/api/user/dm-1/assets') return json({ assets: [] });
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/assets/custom-map-asset-456`) {
+          return json({
+            assetId: 'custom-map-asset-456',
+            url: '/users/co-dm/custom-map.png',
+            width: 1200,
+            height: 800,
+          });
+        }
         if (path.endsWith('/prep/objects') && !requestInit?.method) {
           return json({ objects: [] });
         }
@@ -827,6 +919,55 @@ describe('activateSessionPlan', () => {
     expect(createdScene?.backgroundAssetRef).toEqual({
       target: 'asset',
       assetId: 'custom-map-asset-456',
+    });
+  });
+
+  it('fails publish preflight with PublishValidationError when a referenced map asset is missing (CSA-59)', async () => {
+    const sceneInput: PublishSessionPlanInput = {
+      ...input,
+      mapAssetId: 'missing-map-asset',
+      steps: [
+        {
+          command: 'Activate scene',
+          durationMinutes: 15,
+          id: 'missing-scene-step',
+          title: 'Missing Cavern',
+          track: 'main',
+          visibility: 'shared',
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      async (request, requestInit) => {
+        const path = String(request);
+        if (path === '/api/users/profile') return json({ id: 'dm-1' });
+        if (path === '/api/user/dm-1/assets') return json({ assets: [] });
+        if (path.endsWith('/prep/objects') && !requestInit?.method) {
+          return json({ objects: [] });
+        }
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/objects`) {
+          return json({
+            object: {
+              id: 'scene-missing',
+              kind: 'scene-template',
+              title: 'Missing Cavern',
+              currentRevision: 1,
+              status: 'draft',
+            },
+          });
+        }
+        if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/assets/missing-map-asset`) {
+          return json({ error: 'Campaign asset not found.' }, 404);
+        }
+        throw new Error(`Unexpected request: ${path}`);
+      },
+    );
+
+    await expect(publishSessionPlan(sceneInput)).rejects.toMatchObject({
+      name: 'PublishValidationError',
+      stepId: 'missing-scene-step',
+      message: expect.stringContaining('Missing Cavern'),
     });
   });
 });

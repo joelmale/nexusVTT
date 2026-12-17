@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right';
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days';
 import CheckSquare from 'lucide-react/dist/esm/icons/check-square';
@@ -85,6 +85,7 @@ function writeCollapsed(campaignId: string, state: CollapsedState) {
 export function CampaignOverview() {
   const { bundle, basePath, store } = useSectionBundle();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const model = useMemo(() => buildOverviewModel(bundle), [bundle]);
 
   const [partyModalOpen, setPartyModalOpen] = useState(false);
@@ -93,6 +94,22 @@ export function CampaignOverview() {
   >('manage');
   const [selectedPartyMember, setSelectedPartyMember] =
     useState<PlayerCharacter | null>(null);
+  const [actionError, setActionError] = useState<string>();
+
+  useEffect(() => {
+    const partyId = searchParams.get('party');
+    if (!partyId) return;
+    const pc = bundle.campaign?.playerCharacters?.find(
+      (p) => p.id === partyId,
+    );
+    if (!pc) return;
+    setSelectedPartyMember(pc);
+    setPartyModalMode('edit');
+    setPartyModalOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete('party');
+    setSearchParams(next, { replace: true });
+  }, [bundle.campaign?.playerCharacters, searchParams, setSearchParams]);
 
   const handleRecordClick = useCallback(
     (record: OverviewRecord, panelId: OverviewPanelId) => {
@@ -109,10 +126,11 @@ export function CampaignOverview() {
   );
 
   const handleAddPartyMember = useCallback(() => {
+    if (!store?.editable) return;
     setSelectedPartyMember(null);
     setPartyModalMode('create');
     setPartyModalOpen(true);
-  }, []);
+  }, [store?.editable]);
 
   const handleManageParty = useCallback(() => {
     setSelectedPartyMember(null);
@@ -143,17 +161,22 @@ export function CampaignOverview() {
 
   const handleTogglePin = useCallback(
     async (record: OverviewRecord) => {
-      if (store?.togglePin) {
-        await store.togglePin(record.id);
-        if (store.reload) await store.reload();
+      if (!store?.editable || !store?.togglePin) return;
+      setActionError(undefined);
+      const result = await store.togglePin(record.id);
+      if (result && !result.ok) {
+        setActionError(result.error || 'Could not update pin.');
+        return;
       }
+      if (store.reload) await store.reload();
     },
     [store],
   );
 
   const handleArchive = useCallback(
     async (record: OverviewRecord, panelId: OverviewPanelId) => {
-      if (!store?.removeItem) return;
+      if (!store?.editable || !store?.removeItem) return;
+      setActionError(undefined);
       let kind: EditableKind;
       if (panelId === 'party') {
         kind = 'party-member';
@@ -162,14 +185,20 @@ export function CampaignOverview() {
       } else if (panelId === 'encounters') {
         kind = 'encounter';
       } else if (panelId === 'clues') {
-        kind = record.kind === 'secret' ? 'secret' : 'note';
+        kind = bundle.secrets?.some((secret) => secret.id === record.id)
+          ? 'secret'
+          : 'note';
       } else {
         kind = record.kind as EditableKind;
       }
-      await store.removeItem(kind, record.id);
+      const result = await store.removeItem(kind, record.id);
+      if (!result.ok) {
+        setActionError(result.error || 'Could not archive item.');
+        return;
+      }
       if (store.reload) await store.reload();
     },
-    [store],
+    [bundle.secrets, store],
   );
 
   const [collapsedState, setCollapsedState] = useState<{
@@ -227,6 +256,11 @@ export function CampaignOverview() {
 
       <div className={styles.contentGrid}>
         <div className={styles.primaryContent}>
+          {actionError ? (
+            <p className={styles.emptyPanel} role="alert">
+              {actionError}
+            </p>
+          ) : null}
           {bundle.campaign.mode === 'one-shot' ? (
             <OneShotHub
               basePath={basePath}
@@ -414,8 +448,10 @@ export function CampaignOverview() {
                 focused={focused === panel.id}
                 icon={PANEL_ICONS[panel.id]}
                 key={panel.id}
-                onAddPartyMember={handleAddPartyMember}
-                onArchive={handleArchive}
+                onAddPartyMember={
+                  store?.editable ? handleAddPartyMember : undefined
+                }
+                onArchive={store?.editable ? handleArchive : undefined}
                 onManageParty={handleManageParty}
                 onOpenInSection={handleOpenInSection}
                 onRecordClick={handleRecordClick}
@@ -426,7 +462,7 @@ export function CampaignOverview() {
                     current === panel.id ? null : panel.id,
                   )
                 }
-                onTogglePin={handleTogglePin}
+                onTogglePin={store?.editable ? handleTogglePin : undefined}
                 panel={panel}
                 selectedId={selectedRecord?.id}
                 showKindIcons={KIND_ICON_PANELS.has(panel.id)}

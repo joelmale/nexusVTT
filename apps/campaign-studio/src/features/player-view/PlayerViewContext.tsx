@@ -17,9 +17,11 @@ function getStoredPlayerView(fallback: boolean): boolean {
 export function PlayerViewProvider({
   children,
   initialActive = false,
+  bannerHoisted = false,
 }: {
   children: ReactNode;
   initialActive?: boolean;
+  bannerHoisted?: boolean;
 }) {
   const [isPlayerView, setPlayerViewInternal] = useState(() =>
     getStoredPlayerView(initialActive),
@@ -51,8 +53,9 @@ export function PlayerViewProvider({
       isPlayerView,
       setPlayerView,
       togglePlayerView,
+      bannerHoisted,
     }),
-    [isPlayerView, setPlayerView, togglePlayerView],
+    [isPlayerView, setPlayerView, togglePlayerView, bannerHoisted],
   );
 
   return (

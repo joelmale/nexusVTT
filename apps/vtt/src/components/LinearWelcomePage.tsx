@@ -22,6 +22,23 @@ interface Campaign {
   created_at: string;
 }
 
+function getSafeReturnTo(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (
+    !trimmed.startsWith('/') ||
+    trimmed.startsWith('//') ||
+    trimmed.includes('\\')
+  ) {
+    return null;
+  }
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 32 || code === 127) return null;
+  }
+  return trimmed;
+}
+
 export const LinearWelcomePage: React.FC = () => {
   // Select only what we need — prevents re-renders on unrelated store changes.
   // State values that actually affect this page's output:
@@ -46,6 +63,13 @@ export const LinearWelcomePage: React.FC = () => {
   // Server-reported: whether the /api/dev/* seeding routes actually exist.
   const devToolsEnabled = useDevToolsEnabled();
   const [searchParams] = useSearchParams();
+  const safeReturnTo = getSafeReturnTo(searchParams.get('returnTo'));
+  const googleAuthHref = safeReturnTo
+    ? `/auth/google?returnTo=${encodeURIComponent(safeReturnTo)}`
+    : '/auth/google';
+  const discordAuthHref = safeReturnTo
+    ? `/auth/discord?returnTo=${encodeURIComponent(safeReturnTo)}`
+    : '/auth/discord';
   const [hosting, setHosting] = useState(
     () => searchParams.get('mode') === 'host',
   );
@@ -306,7 +330,18 @@ export const LinearWelcomePage: React.FC = () => {
           ? 'Account created. You are signed in.'
           : 'Signed in successfully.',
       );
-      navigate('/campaign-home');
+      if (safeReturnTo) {
+        if (
+          safeReturnTo.startsWith('/codex-dm') ||
+          safeReturnTo.startsWith('/forge')
+        ) {
+          window.location.assign(safeReturnTo);
+        } else {
+          navigate(safeReturnTo);
+        }
+      } else {
+        navigate('/campaign-home');
+      }
     } catch (err) {
       console.error('Local auth failed:', err);
       setAuthError(
@@ -639,11 +674,11 @@ export const LinearWelcomePage: React.FC = () => {
                     <div className="account-divider">or continue with</div>
 
                     <div className="oauth-block">
-                      <a href="/auth/google" className="account-option wide">
+                      <a href={googleAuthHref} className="account-option wide">
                         <span className="option-icon google-icon">G</span>
                         <span className="option-text">Google</span>
                       </a>
-                      <a href="/auth/discord" className="account-option wide">
+                      <a href={discordAuthHref} className="account-option wide">
                         <span className="option-icon discord-icon">D</span>
                         <span className="option-text">Discord</span>
                       </a>

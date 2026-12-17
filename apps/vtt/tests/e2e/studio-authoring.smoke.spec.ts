@@ -547,3 +547,77 @@ test('Studio persists encounter policies, quick-rolled NPC CR/portrait/alignment
     await identity.dispose();
   }
 });
+
+test('Studio enforces Parchment surface contrast and Player View security without trapping (CSA-04, CSA-44, CSA-52)', async ({
+  context,
+  page,
+  diagnostics,
+}) => {
+  test.skip(!hasManagedSmokeStack(), 'Requires npm run test:e2e.');
+  test.setTimeout(90_000);
+  const identity = await createTestIdentity(context);
+  try {
+    // 1. Parchment theme contrast on sunken controls/tokens (CSA-04)
+    await page.goto('/codex-dm/demo/ashes-of-veyra/items');
+    await expect(page.getByRole('heading', { level: 1, name: 'Items' })).toBeVisible();
+    const sunkenRgb = await page.evaluate(() => {
+      const mood = document.documentElement.getAttribute('data-mood');
+      const probe = document.createElement('div');
+      probe.style.backgroundColor = 'var(--studio-surface-sunken)';
+      document.body.appendChild(probe);
+      const bg = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return { mood, bg };
+    });
+    expect(sunkenRgb.mood).toBe('parchment');
+    const rgbMatch = sunkenRgb.bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    expect(rgbMatch).not.toBeNull();
+    expect(Number(rgbMatch![1])).toBeGreaterThan(180);
+    expect(Number(rgbMatch![2])).toBeGreaterThan(180);
+    expect(Number(rgbMatch![3])).toBeGreaterThan(180);
+
+    // 2. Factions Hidden Agenda hidden in Player View (CSA-52)
+    await page.goto('/codex-dm/demo/ashes-of-veyra/factions/faction-harbor-watch');
+    await expect(page.getByRole('heading', { level: 3, name: 'Hidden Agenda' })).toBeVisible();
+    await page.getByRole('button', { name: 'Preview what players see' }).click();
+    await expect(page.getByRole('region', { name: 'Player view preview notice' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 3, name: 'Hidden Agenda' })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Exit player view preview' }).click();
+    await expect(page.getByRole('heading', { level: 3, name: 'Hidden Agenda' })).toBeVisible();
+
+    // 3. Private note keeps Exit player view preview hoisted (CSA-44)
+    await page.goto('/codex-dm/demo/ashes-of-veyra/notes/lore-azure-compact');
+    await expect(page.getByRole('heading', { level: 2, name: 'The Azure Compact' })).toBeVisible();
+    await page.getByRole('button', { name: 'Preview what players see' }).click();
+    const exitPreview = page.getByRole('button', { name: 'Exit player view preview' });
+    await expect(exitPreview).toBeVisible();
+    await exitPreview.click();
+    await expect(page.getByRole('button', { name: 'Preview what players see' })).toBeVisible();
+
+    // 4. Incomplete quest resolution stays hidden in Player View (CSA-52)
+    const campaignRes = await context.request.post('/api/campaigns', {
+      data: { name: 'Phase 5 Player View Smoke', edition: '2024', mode: 'campaign' },
+    });
+    expect(campaignRes.status()).toBe(201);
+    const campaign: { id: string } = await campaignRes.json();
+    await page.goto(`/codex-dm/campaigns/${campaign.id}/quests`);
+    await page.getByRole('button', { name: /Add quest/i }).click();
+    await page.getByLabel('Add quest name', { exact: true }).fill('Vault Key');
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('heading', { level: 2, name: 'Vault Key' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('Resolution').fill('Secret DM epilogue');
+    await page.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(page.getByText('Secret DM epilogue')).toBeVisible();
+
+    await page.getByRole('button', { name: 'Preview what players see' }).click();
+    await expect(page.getByRole('region', { name: 'Player view preview notice' })).toBeVisible();
+    await expect(page.getByText('Secret DM epilogue')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Resolution' })).toHaveCount(0);
+
+    expect(diagnostics.pageErrors).toEqual([]);
+  } finally {
+    await identity.dispose();
+  }
+});

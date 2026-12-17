@@ -411,6 +411,81 @@ describe('LinearWelcomePage', () => {
     );
   });
 
+  it('forwards validated returnTo to OAuth links and redirects back to Studio on local login while rejecting open redirects', async () => {
+    const assignMock = vi.fn();
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: { ...originalLocation, assign: assignMock },
+    });
+
+    try {
+      const login = vi.fn();
+      mockStore(defaultState({ login }));
+      mockFetch.mockResolvedValue({
+        ok: true,
+        json: async () => ({ id: 'u1', email: 'a@b.test', displayName: 'A' }),
+      });
+
+      const { container, unmount } = render(
+        <LinearWelcomePage />,
+        '/lobby?returnTo=%2Fcodex-dm%2Fcampaigns%2Fcamp-1%2Foverview',
+      );
+      const googleLink = container.querySelector('a[href^="/auth/google"]');
+      const discordLink = container.querySelector('a[href^="/auth/discord"]');
+      expect(googleLink).toHaveAttribute(
+        'href',
+        '/auth/google?returnTo=%2Fcodex-dm%2Fcampaigns%2Fcamp-1%2Foverview',
+      );
+      expect(discordLink).toHaveAttribute(
+        'href',
+        '/auth/discord?returnTo=%2Fcodex-dm%2Fcampaigns%2Fcamp-1%2Foverview',
+      );
+
+      fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+        target: { value: 'a@b.test' },
+      });
+      fireEvent.change(screen.getByPlaceholderText('Enter your password'), {
+        target: { value: 'password1' },
+      });
+      fireEvent.click(
+        container.querySelector('.account-form button.action-btn')!,
+      );
+      await waitFor(() =>
+        expect(assignMock).toHaveBeenCalledWith(
+          '/codex-dm/campaigns/camp-1/overview',
+        ),
+      );
+      unmount();
+
+      // Open redirect attempt must be rejected back to default /campaign-home
+      mockNavigate.mockReset();
+      const { container: c2 } = render(
+        <LinearWelcomePage />,
+        '/lobby?returnTo=%2F%2Fevil.example%2Fphish',
+      );
+      expect(c2.querySelector('a[href^="/auth/google"]')).toHaveAttribute(
+        'href',
+        '/auth/google',
+      );
+      fireEvent.change(screen.getByPlaceholderText('you@example.com'), {
+        target: { value: 'a@b.test' },
+      });
+      fireEvent.change(screen.getByPlaceholderText('Enter your password'), {
+        target: { value: 'password1' },
+      });
+      fireEvent.click(c2.querySelector('.account-form button.action-btn')!);
+      await waitFor(() =>
+        expect(mockNavigate).toHaveBeenCalledWith('/campaign-home'),
+      );
+    } finally {
+      Object.defineProperty(window, 'location', {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
+  });
+
   it('shows a server-provided error message when sign-in fails', async () => {
     mockStore(defaultState());
     mockFetch.mockResolvedValue({

@@ -1199,4 +1199,83 @@ describe('SessionPlanPanel', () => {
       });
     });
   });
+
+  it('clears feedback caches when activation.id changes and offers outcome save/retry on completion (CS-INT-05, CS-INT-12)', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+    })) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fetchMock);
+
+    vi.mocked(campaignPrepClient.getActiveSessionPlan)
+      .mockResolvedValueOnce({
+        activation: mockActivation,
+        plan: mockPlan,
+      })
+      .mockResolvedValueOnce({
+        activation: { ...mockActivation, id: 'act-restarted', revision: 1 },
+        plan: mockPlan,
+      });
+
+    vi.mocked(campaignPrepClient.advanceActivationStep).mockResolvedValueOnce({
+      ...mockActivation,
+      currentStepIndex: 1,
+      revision: 8,
+    });
+    vi.mocked(campaignPrepClient.updateActivationProgress).mockResolvedValueOnce({
+      ...mockActivation,
+      status: 'completed',
+      revision: 8,
+    });
+
+    render(
+      <SessionPlanPanel isPopout={false} link={mockLink} onClose={vi.fn()} />,
+    );
+
+    await screen.findByText('Session 12 - The Glass Harbor');
+    // Type an unsaved private outcome
+    fireEvent.click(screen.getByText('Record outcome'));
+    const outcomeBox = screen.getByLabelText('Private session outcome');
+    fireEvent.change(outcomeBox, {
+      target: { value: 'Spared the harbormaster' },
+    });
+
+    // Click Complete Session -> inline prompt appears instead of losing outcome
+    fireEvent.click(screen.getByRole('button', { name: /complete session/i }));
+    const saveAndFinishBtn = await screen.findByRole('button', {
+      name: 'Save outcome and finish',
+    });
+    await screen.findByRole('button', { name: 'Finish without outcome' });
+
+    // First attempt fails -> outcome text stays intact and completion does not run yet
+    fireEvent.click(saveAndFinishBtn);
+    await screen.findByText(/Save unconfirmed/i);
+    expect(outcomeBox).toHaveValue('Spared the harbormaster');
+    expect(campaignPrepClient.updateActivationProgress).not.toHaveBeenCalled();
+
+    // Retry succeeds -> outcome clears and session finishes showing Completed Run Summary
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 201,
+        json: async () => ({ id: 'note-1' }),
+      })) as unknown as typeof fetch,
+    );
+    fireEvent.click(saveAndFinishBtn);
+    const completedSummary = await screen.findByTestId('completed-run-summary');
+    expect(completedSummary).toHaveTextContent(
+      /Run completed for Session 12 - The Glass Harbor/i,
+    );
+    expect(
+      screen.getByRole('link', { name: /review in studio/i }),
+    ).toHaveAttribute('href', expect.stringContaining('/campaigns/camp-123/notes?tab=inbox'));
+
+    // Refresh loads a restarted activation -> old completed state & feedback cleared
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh run sheet' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('completed-run-summary')).toBeNull();
+    });
+    vi.unstubAllGlobals();
+  });
 });

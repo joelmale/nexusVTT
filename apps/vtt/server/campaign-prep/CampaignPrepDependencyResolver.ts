@@ -1,5 +1,6 @@
 import type { CampaignObjectRef } from '@nexus/game-contracts';
 
+import type { CampaignRepository } from '../repositories/CampaignRepository.js';
 import type { LibraryObjectRepository } from '../repositories/LibraryObjectRepository.js';
 import type { CampaignPrepRepository } from '../repositories/CampaignPrepRepository.js';
 import type { AssetManifest } from '../../shared/types.js';
@@ -28,6 +29,7 @@ type LibraryObjectLookup = Pick<
 
 export interface CampaignPrepDependencyResolverOptions {
   campaignPrep: CampaignPrepLookup;
+  campaigns?: Pick<CampaignRepository, 'listCampaignMembers'>;
   documentClient: Pick<DocumentServiceClient, 'getDocument'> | null;
   getAssetManifest: () => AssetManifest | null;
   libraryObjects: LibraryObjectLookup;
@@ -83,7 +85,7 @@ export class CampaignPrepDependencyResolver
       case 'definition':
         return this.resolveDefinition(reference, context);
       case 'asset':
-        return this.resolveAsset(reference.assetId, context.principalId);
+        return this.resolveAsset(reference.assetId, context);
       case 'rules-entity':
         return this.resolveRulesEntity(reference);
       case 'document':
@@ -144,7 +146,7 @@ export class CampaignPrepDependencyResolver
 
   private async resolveAsset(
     assetId: string,
-    principalId: string,
+    context: PrepDependencyResolutionContext,
   ): Promise<PrepDependencyResolution> {
     // Demo fixtures, the TMT library, and the VTT's bundled battle maps
     // ("default-map-N", served from the gateway's asset root) are not user
@@ -167,11 +169,36 @@ export class CampaignPrepDependencyResolver
     if (!this.options.userAssetCatalog) {
       return { status: 'missing' };
     }
-    const resolution = await this.options.userAssetCatalog.resolveAsset(
-      principalId,
+    const primary = await this.options.userAssetCatalog.resolveAsset(
+      context.principalId,
       assetId,
     );
-    return this.mapUserAssetResolution(resolution);
+    if (primary === 'available') {
+      return { status: 'available', objectType: 'asset' };
+    }
+    if (this.options.campaigns?.listCampaignMembers) {
+      try {
+        const members = await this.options.campaigns.listCampaignMembers(
+          context.campaignId,
+        );
+        for (const member of members) {
+          if (member.userId === context.principalId) continue;
+          const resolution = await this.options.userAssetCatalog.resolveAsset(
+            member.userId,
+            assetId,
+          );
+          if (resolution === 'available') {
+            return { status: 'available', objectType: 'asset' };
+          }
+          if (resolution === 'unavailable' && primary === 'missing') {
+            return { status: 'unavailable' };
+          }
+        }
+      } catch {
+        // Ignore member listing errors and fall back to the primary lookup result.
+      }
+    }
+    return this.mapUserAssetResolution(primary);
   }
 
   private mapUserAssetResolution(

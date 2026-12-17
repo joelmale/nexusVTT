@@ -1,5 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CampaignRecovery } from './CampaignRecovery';
 
@@ -39,10 +40,12 @@ async function setup() {
   vi.stubGlobal('fetch', request);
   const onRestored = vi.fn().mockResolvedValue(undefined);
   render(
-    <CampaignRecovery
-      campaignId={crypto.randomUUID()}
-      onRestored={onRestored}
-    />,
+    <MemoryRouter>
+      <CampaignRecovery
+        campaignId={crypto.randomUUID()}
+        onRestored={onRestored}
+      />
+    </MemoryRouter>,
   );
   await user.click(screen.getByText('Backup and recovery'));
   return { user, request, onRestored };

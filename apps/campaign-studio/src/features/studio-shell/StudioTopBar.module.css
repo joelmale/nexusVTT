@@ -119,6 +119,24 @@
   margin-left: 5px;
 }
 
+.vttReturnLink {
+  align-items: center;
+  border: 1px solid var(--studio-chrome-border);
+  border-radius: var(--studio-radius-control);
+  color: var(--studio-text-on-chrome);
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 600;
+  min-height: 28px;
+  padding: 0 9px;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.vttReturnLink:hover {
+  background: var(--studio-chrome-raised);
+}
+
 @media (max-width: 820px) {
   .menuButton {
     display: inline-flex;

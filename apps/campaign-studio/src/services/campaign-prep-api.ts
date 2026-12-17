@@ -700,6 +700,26 @@ async function buildContractSteps(
           step.sceneTemplateId,
           step.mapSettings,
         );
+        if (
+          !isBundledOrPathAssetId(mapAsset.id) &&
+          !assets.some((item) => item.id === mapAsset.id)
+        ) {
+          const check = await fetch(
+            `/api/campaigns/${encodeURIComponent(campaignId)}/prep/assets/${encodeURIComponent(mapAsset.id)}`,
+            { credentials: 'include' },
+          );
+          if (check.status === 404) {
+            throw new PublishValidationError(
+              `The map asset for "${step.title}" is missing. Restore or re-upload the map before publishing.`,
+              step.id,
+            );
+          }
+          if (!check.ok) {
+            throw new Error(
+              `Could not verify the map asset for "${step.title}". Please try again.`,
+            );
+          }
+        }
         result.push({
           ...base,
           type: 'activate-scene',
@@ -870,6 +890,16 @@ export async function publishSessionPlan(
   );
 }
 
+export interface ActiveRunSummaryInfo {
+  activationId: string;
+  sessionPlanId: string;
+  planTitle?: string | null;
+  pinnedRevision: number;
+  sessionId: string;
+  currentStepIndex: number;
+  latestPublishedRevision?: number | null;
+}
+
 export interface SessionPlanStatus {
   planId?: string;
   campaignId?: string;
@@ -877,7 +907,12 @@ export interface SessionPlanStatus {
   revision?: number;
   published: boolean;
   activeSessionId?: string;
+  activeActivationId?: string;
+  pinnedRevision?: number;
+  activeCurrentStepIndex?: number;
+  latestPublishedRevision?: number;
   isActivated?: boolean;
+  activeRuns?: ActiveRunSummaryInfo[];
 }
 
 export async function fetchSessionPlanStatus(input: {
@@ -899,20 +934,84 @@ export async function fetchSessionPlanStatus(input: {
     };
   }
 
-  const activeRes = await request<{
+  let activeRes: {
     activation?: {
       id: string;
       sessionId: string;
       sessionPlanId: string;
+      planRevision?: number;
+      currentStepIndex?: number;
       status: string;
     };
-  }>(`/api/campaigns/${input.campaignId}/session-plans/active`).catch(
-    () => null,
-  );
+    latestPublishedRevision?: number;
+  } | null = null;
+  let activeRuns: ActiveRunSummaryInfo[] | undefined;
+
+  const activeResponse = await fetch(
+    `/api/campaigns/${input.campaignId}/session-plans/active`,
+    {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    },
+  ).catch(() => null);
+
+  if (activeResponse?.ok) {
+    activeRes = (await activeResponse.json().catch(() => null)) as typeof activeRes;
+  } else if (activeResponse?.status === 409) {
+    const listRes = await request<{
+      activations?: Array<{
+        activation: {
+          id: string;
+          sessionPlanId: string;
+          planRevision: number;
+          sessionId: string;
+          currentStepIndex: number;
+          status: string;
+        };
+        planTitle?: string | null;
+        latestPublishedRevision?: number | null;
+      }>;
+    }>(`/api/campaigns/${input.campaignId}/session-plans/activations`).catch(
+      () => null,
+    );
+    if (listRes?.activations) {
+      activeRuns = listRes.activations.map((item) => ({
+        activationId: item.activation.id,
+        sessionPlanId: item.activation.sessionPlanId,
+        planTitle: item.planTitle,
+        pinnedRevision: item.activation.planRevision,
+        sessionId: item.activation.sessionId,
+        currentStepIndex: item.activation.currentStepIndex,
+        latestPublishedRevision: item.latestPublishedRevision,
+      }));
+      const matching = activeRuns.find((run) => run.sessionPlanId === plan.id);
+      if (matching) {
+        activeRes = {
+          activation: {
+            id: matching.activationId,
+            sessionId: matching.sessionId,
+            sessionPlanId: matching.sessionPlanId,
+            planRevision: matching.pinnedRevision,
+            currentStepIndex: matching.currentStepIndex,
+            status: 'active',
+          },
+          ...(typeof matching.latestPublishedRevision === 'number'
+            ? { latestPublishedRevision: matching.latestPublishedRevision }
+            : {}),
+        };
+      }
+    }
+  }
 
   const isActivated =
     activeRes?.activation?.sessionPlanId === plan.id &&
     activeRes.activation.status === 'active';
+  const latestPublishedRevision =
+    typeof activeRes?.latestPublishedRevision === 'number'
+      ? activeRes.latestPublishedRevision
+      : plan.status === 'ready'
+        ? plan.currentRevision
+        : undefined;
 
   return {
     planId: plan.id,
@@ -922,6 +1021,20 @@ export async function fetchSessionPlanStatus(input: {
     published: plan.status === 'ready',
     activeSessionId: activeRes?.activation?.sessionId,
     isActivated,
+    ...(isActivated && activeRes?.activation?.id
+      ? { activeActivationId: activeRes.activation.id }
+      : {}),
+    ...(isActivated && typeof activeRes?.activation?.planRevision === 'number'
+      ? { pinnedRevision: activeRes.activation.planRevision }
+      : {}),
+    ...(isActivated &&
+    typeof activeRes?.activation?.currentStepIndex === 'number'
+      ? { activeCurrentStepIndex: activeRes.activation.currentStepIndex }
+      : {}),
+    ...(latestPublishedRevision !== undefined
+      ? { latestPublishedRevision }
+      : {}),
+    ...(activeRuns ? { activeRuns } : {}),
   };
 }
 

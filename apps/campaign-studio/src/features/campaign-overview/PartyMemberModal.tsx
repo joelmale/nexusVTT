@@ -46,6 +46,8 @@ export function PartyMemberModal({
   const [level, setLevel] = useState<number>(character?.level ?? 1);
   const [hook, setHook] = useState(character?.hook ?? '');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string>();
+  const canEdit = Boolean(store?.editable);
 
   // Sync state when character or initialMode changes
   useEffect(() => {
@@ -102,26 +104,32 @@ export function PartyMemberModal({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!canEdit || !name.trim()) return;
 
     setSaving(true);
+    setError(undefined);
     try {
-      if (mode === 'create') {
-        await store.addItem('party-member', {
-          name: name.trim(),
-          className: className.trim(),
-          ancestry: ancestry.trim(),
-          level: Math.max(1, Math.min(20, level)),
-          hook: hook.trim(),
-        });
-      } else if (mode === 'edit' && selectedCharacter) {
-        await store.updateItem('party-member', selectedCharacter.id, {
-          name: name.trim(),
-          className: className.trim(),
-          ancestry: ancestry.trim(),
-          level: Math.max(1, Math.min(20, level)),
-          hook: hook.trim(),
-        });
+      const result =
+        mode === 'create'
+          ? await store.addItem('party-member', {
+              name: name.trim(),
+              className: className.trim(),
+              ancestry: ancestry.trim(),
+              level: Math.max(1, Math.min(20, level)),
+              hook: hook.trim(),
+            })
+          : mode === 'edit' && selectedCharacter
+            ? await store.updateItem('party-member', selectedCharacter.id, {
+                name: name.trim(),
+                className: className.trim(),
+                ancestry: ancestry.trim(),
+                level: Math.max(1, Math.min(20, level)),
+                hook: hook.trim(),
+              })
+            : { ok: true };
+      if (!result.ok) {
+        setError(result.error || 'Could not save party member.');
+        return;
       }
       if (store.reload) {
         await store.reload();
@@ -133,9 +141,15 @@ export function PartyMemberModal({
   };
 
   const handleRemove = async (pcId: string) => {
+    if (!canEdit) return;
     setSaving(true);
+    setError(undefined);
     try {
-      await store.removeItem('party-member', pcId);
+      const result = await store.removeItem('party-member', pcId);
+      if (!result.ok) {
+        setError(result.error || 'Could not remove party member.');
+        return;
+      }
       if (store.reload) {
         await store.reload();
       }
@@ -179,6 +193,11 @@ export function PartyMemberModal({
           </button>
         </div>
 
+        {error ? (
+          <p className={styles.emptyRoster} role="alert">
+            {error}
+          </p>
+        ) : null}
         {mode === 'manage' ? (
           <>
             <div className={styles.body}>
@@ -187,14 +206,16 @@ export function PartyMemberModal({
                   {partyMembers.length} character
                   {partyMembers.length === 1 ? '' : 's'} in party
                 </span>
-                <button
-                  className={styles.btnPrimary}
-                  onClick={handleCreateClick}
-                  type="button"
-                >
-                  <UserPlus aria-hidden="true" size={16} />
-                  <span>Add Party Member</span>
-                </button>
+                {canEdit ? (
+                  <button
+                    className={styles.btnPrimary}
+                    onClick={handleCreateClick}
+                    type="button"
+                  >
+                    <UserPlus aria-hidden="true" size={16} />
+                    <span>Add Party Member</span>
+                  </button>
+                ) : null}
               </div>
 
               {partyMembers.length === 0 ? (
@@ -215,26 +236,28 @@ export function PartyMemberModal({
                           <span className={styles.memberHook}>{pc.hook}</span>
                         )}
                       </div>
-                      <div className={styles.memberActions}>
-                        <button
-                          aria-label={`Edit ${pc.name}`}
-                          className={styles.btnSecondary}
-                          onClick={() => handleEditClick(pc)}
-                          type="button"
-                        >
-                          <Edit2 aria-hidden="true" size={14} />
-                          <span>Edit</span>
-                        </button>
-                        <button
-                          aria-label={`Remove ${pc.name}`}
-                          className={styles.btnDanger}
-                          onClick={() => handleRemove(pc.id)}
-                          type="button"
-                        >
-                          <Trash2 aria-hidden="true" size={14} />
-                          <span>Remove</span>
-                        </button>
-                      </div>
+                      {canEdit ? (
+                        <div className={styles.memberActions}>
+                          <button
+                            aria-label={`Edit ${pc.name}`}
+                            className={styles.btnSecondary}
+                            onClick={() => handleEditClick(pc)}
+                            type="button"
+                          >
+                            <Edit2 aria-hidden="true" size={14} />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            aria-label={`Remove ${pc.name}`}
+                            className={styles.btnDanger}
+                            onClick={() => handleRemove(pc.id)}
+                            type="button"
+                          >
+                            <Trash2 aria-hidden="true" size={14} />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -333,7 +356,7 @@ export function PartyMemberModal({
             </div>
 
             <div className={styles.footer}>
-              {mode === 'edit' && selectedCharacter && (
+              {canEdit && mode === 'edit' && selectedCharacter && (
                 <button
                   className={styles.btnDanger}
                   disabled={saving}
@@ -352,21 +375,23 @@ export function PartyMemberModal({
                   onClick={onClose}
                   type="button"
                 >
-                  Cancel
+                  {canEdit ? 'Cancel' : 'Close'}
                 </button>
-                <button
-                  className={styles.btnPrimary}
-                  disabled={saving || !name.trim()}
-                  type="submit"
-                >
-                  <span>
-                    {saving
-                      ? 'Saving...'
-                      : mode === 'create'
-                        ? 'Add Member'
-                        : 'Save Changes'}
-                  </span>
-                </button>
+                {canEdit ? (
+                  <button
+                    className={styles.btnPrimary}
+                    disabled={saving || !name.trim()}
+                    type="submit"
+                  >
+                    <span>
+                      {saving
+                        ? 'Saving...'
+                        : mode === 'create'
+                          ? 'Add Member'
+                          : 'Save Changes'}
+                    </span>
+                  </button>
+                ) : null}
               </div>
             </div>
           </form>

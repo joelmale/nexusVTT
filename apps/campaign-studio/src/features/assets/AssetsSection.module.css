@@ -104,10 +104,10 @@
 .toolbar input,
 .upload select,
 .field input {
-  background: var(--studio-surface-sunken, #121215);
-  border: 1px solid var(--studio-border, #333);
+  background: var(--studio-surface-sunken);
+  border: 1px solid var(--studio-border);
   border-radius: var(--studio-radius-control, 4px);
-  color: inherit;
+  color: var(--studio-text);
   font: inherit;
   font-size: 13px;
   min-height: var(--studio-control-height, 32px);

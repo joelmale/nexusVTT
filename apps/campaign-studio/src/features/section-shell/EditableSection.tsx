@@ -529,8 +529,9 @@ export function EditableSection({
       isPlayerView: playerView,
       setPlayerView: updatePlayerView,
       togglePlayerView: () => updatePlayerView((prev) => !prev),
+      bannerHoisted: contextPlayerView.bannerHoisted,
     }),
-    [playerView, updatePlayerView],
+    [playerView, updatePlayerView, contextPlayerView.bannerHoisted],
   );
 
   return (
@@ -628,7 +629,7 @@ export function EditableSection({
             onReload={() => void reloadLatest()}
           />
         ) : null}
-        {playerView ? (
+        {playerView && !contextPlayerView.bannerHoisted ? (
           <PlayerViewBanner onExit={() => updatePlayerView(false)} />
         ) : null}
         {editing ? (

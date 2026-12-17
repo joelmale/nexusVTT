@@ -222,6 +222,18 @@ describe('searchCampaign', () => {
       kind: 'encounter',
       href: '/encounters?tab=bestiary#creature-monster-void-leviathan',
     });
+
+    const firstPc = ashes.campaign.playerCharacters[0]!;
+    const partyHits = searchCampaign(bundle, firstPc.className);
+    expect(partyHits.some((r) => r.entity.id === firstPc.id)).toBe(true);
+    expect(
+      partyHits.find((r) => r.entity.id === firstPc.id)?.entity,
+    ).toMatchObject({
+      id: firstPc.id,
+      kind: 'party-member',
+      label: firstPc.name,
+      href: '/overview?party=' + encodeURIComponent(firstPc.id),
+    });
   });
 });
 

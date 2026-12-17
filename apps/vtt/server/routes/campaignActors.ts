@@ -44,6 +44,8 @@ async function broadcastRevealHandout(
   command: ReturnType<typeof domainCommandSchema.parse>,
   duplicate: boolean | undefined,
   resolveHandoutUrl: HandoutUrlResolver,
+  db?: Pick<DatabaseService, 'campaigns'>,
+  publicText?: string,
 ): Promise<void> {
   if (
     !getSocketManager ||
@@ -54,11 +56,32 @@ async function broadcastRevealHandout(
     return;
   }
 
+  let candidateUserIds: string[] = [];
+  if (db?.campaigns?.listCampaignMembers) {
+    try {
+      const members = await db.campaigns.listCampaignMembers(
+        command.campaignId,
+      );
+      candidateUserIds = members
+        .map((member) => member.userId)
+        .filter((id) => id !== command.issuerUserId);
+    } catch {
+      candidateUserIds = [];
+    }
+  }
+
   // Simple Player Mode shows the handout image; full mode keeps the toast.
-  const url = await resolveHandoutUrl(
-    command.issuerUserId,
-    command.payload.assetRef.assetId,
-  );
+  const url =
+    candidateUserIds.length > 0
+      ? await resolveHandoutUrl(
+          command.issuerUserId,
+          command.payload.assetRef.assetId,
+          candidateUserIds,
+        )
+      : await resolveHandoutUrl(
+          command.issuerUserId,
+          command.payload.assetRef.assetId,
+        );
 
   getSocketManager().broadcastToRoom(roomId, {
     type: 'event',
@@ -70,6 +93,7 @@ async function broadcastRevealHandout(
       stepId: command.payload.stepId,
       title: command.payload.title,
       ...(url ? { url } : {}),
+      ...(publicText ? { publicText } : {}),
     },
     timestamp: Date.now(),
   });
@@ -84,9 +108,11 @@ export function registerCampaignActorRoutes(
   async function checkReveal(
     command: ReturnType<typeof domainCommandSchema.parse>,
     room?: string,
-  ) {
+  ): Promise<{ allowed: boolean; publicText?: string }> {
     const payload = command.payload;
-    if (payload.type !== 'RevealHandout' || !payload.stepId) return true;
+    if (payload.type !== 'RevealHandout' || !payload.stepId) {
+      return { allowed: true };
+    }
     const active =
       (await db.campaignPrep.getActiveSessionPlanActivation(
         command.campaignId,
@@ -98,13 +124,16 @@ export function registerCampaignActorRoutes(
           )
         : null);
     const step = active?.plan.steps.find((item) => item.id === payload.stepId);
-    return (
+    const publicText =
+      step?.type === 'share-handout' ? step.publicText?.trim() : undefined;
+    const allowed = Boolean(
       step?.type === 'share-handout' &&
-      step.visibility === 'players' &&
-      !!step.publicText?.trim() &&
-      step.assetRef.assetId === payload.assetRef.assetId &&
-      step.title === payload.title
+        step.visibility === 'players' &&
+        publicText &&
+        step.assetRef.assetId === payload.assetRef.assetId &&
+        step.title === payload.title,
     );
+    return allowed && publicText ? { allowed: true, publicText } : { allowed: false };
   }
 
   async function authorize(
@@ -136,23 +165,29 @@ export function registerCampaignActorRoutes(
       return null;
     }
     const isDm = campaign.dmId === principalId;
+    const access =
+      !isDm && db.campaigns?.getCampaignAccess
+        ? await db.campaigns.getCampaignAccess(campaignId, principalId)
+        : null;
+    const isCoDm = access?.role === 'co-dm';
     if (
       !isDm &&
+      !isCoDm &&
       !(await db.isUserAuthorizedForCampaign(principalId, campaignId))
     ) {
       res.status(403).json({ error: 'Campaign access required.' });
       return null;
     }
-    return { principalId, isDm, campaign };
+    return { principalId, isDm, isCoDm, campaign };
   }
   app.get('/api/campaigns/:campaignId/encounters/:runId', async (req, res) => {
     try {
       const campaignId = req.params.campaignId;
       const access = await authorize(req, res, campaignId);
       if (!access) return;
-      if (!access.isDm)
+      if (!access.isDm && !access.isCoDm)
         return res.status(403).json({
-          error: 'Only the campaign DM can inspect a prepared encounter.',
+          error: 'Only campaign DMs can inspect a prepared encounter.',
         });
       const run = await db.encounterRuns.getRunById(req.params.runId);
       if (!run || run.campaignId !== campaignId)
@@ -291,13 +326,16 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
+      const revealCheck =
+        command.payload.type === 'RevealHandout'
+          ? await checkReveal(
+              command,
+              requestRoomId(req.headers['x-room-id']),
+            )
+          : { allowed: true };
       if (
         command.payload.type === 'RevealHandout' &&
-        (!access.isDm ||
-          !(await checkReveal(
-            command,
-            requestRoomId(req.headers['x-room-id']),
-          )))
+        (!access.isDm || !revealCheck.allowed)
       ) {
         return res
           .status(403)
@@ -324,6 +362,8 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        db,
+        revealCheck.publicText,
       );
 
       invalidateCampaignActors(
@@ -371,13 +411,16 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
+      const revealCheck =
+        command.payload.type === 'RevealHandout'
+          ? await checkReveal(
+              command,
+              requestRoomId(req.headers['x-room-id']),
+            )
+          : { allowed: true };
       if (
         command.payload.type === 'RevealHandout' &&
-        (!access.isDm ||
-          !(await checkReveal(
-            command,
-            requestRoomId(req.headers['x-room-id']),
-          )))
+        (!access.isDm || !revealCheck.allowed)
       ) {
         return res
           .status(403)
@@ -403,6 +446,8 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        db,
+        revealCheck.publicText,
       );
 
       invalidateCampaignActors(

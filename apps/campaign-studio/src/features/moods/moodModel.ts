@@ -136,9 +136,6 @@ export function saveLocalMood(
   }
 }
 
-export const readStoredMood = loadLocalMood;
-export const writeStoredMood = saveLocalMood;
-
 export function applyMoodToDocument(mood: CampaignMood): void {
   if (typeof document === 'undefined') return;
   document.documentElement.setAttribute('data-mood', mood);

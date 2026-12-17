@@ -12,8 +12,8 @@ import { resolveEntity } from '@/demo/fixture-registry';
 import { CampaignSettingsModal } from '@/features/campaigns/CampaignSettingsModal';
 import { useCapabilityNotice } from '@/features/capability-notice';
 import { QuickCaptureModal } from '@/features/inbox/QuickCaptureModal';
-import { MoodPickerModal, MoodProvider } from '@/features/moods';
-import { usePlayerView } from '@/features/player-view';
+import { MoodPickerModal, useSyncCampaignMood } from '@/features/moods';
+import { PlayerViewBanner, usePlayerView } from '@/features/player-view';
 import { PlayerViewProvider } from '@/features/player-view/PlayerViewContext';
 import { RelationshipWebModal } from '@/features/relationship-web/RelationshipWebModal';
 import { CampaignSearchDialog } from '@/features/search/CampaignSearchDialog';
@@ -35,7 +35,7 @@ interface SectionRouteProps {
  */
 export function SectionRoute(props: SectionRouteProps) {
   return (
-    <PlayerViewProvider>
+    <PlayerViewProvider bannerHoisted>
       <CampaignSection {...props} />
     </PlayerViewProvider>
   );
@@ -114,6 +114,20 @@ function CampaignSection({ title, children }: SectionRouteProps) {
     [state],
   );
 
+  const moodConfig = useMemo(
+    () =>
+      context
+        ? {
+            campaignId: context.bundle.catalog.campaign.id,
+            campaignMood: context.bundle.catalog.campaign.mood,
+            isEditable: context.store.editable,
+            onCampaignMoodSaved: context.store.reload,
+          }
+        : null,
+    [context],
+  );
+  useSyncCampaignMood(moodConfig);
+
   if (
     state.status === 'loading' ||
     (state.status === 'ready' && state.store.status === 'loading')
@@ -153,55 +167,50 @@ function CampaignSection({ title, children }: SectionRouteProps) {
   };
 
   return (
-    <MoodProvider
-      campaignId={context.bundle.catalog.campaign.id}
-      campaignMood={context.bundle.catalog.campaign.mood}
-      isEditable={context.store.editable}
+    <StudioFrame
+      contextLabel={title ? `${campaignName} · ${title}` : campaignName}
+      onCapability={notifyCapability}
+      onQuickCapture={
+        isPlayerView ? undefined : () => setQuickCaptureOpen(true)
+      }
+      onRelationshipWeb={
+        isPlayerView ? undefined : () => setRelationshipWebOpen(true)
+      }
+      onSearch={isPlayerView ? undefined : () => setSearchOpen(true)}
+      onSettings={isPlayerView ? undefined : () => setSettingsOpen(true)}
+      onTheme={() => setMoodPickerOpen(true)}
     >
-      <StudioFrame
-        contextLabel={title ? `${campaignName} · ${title}` : campaignName}
-        onCapability={notifyCapability}
-        onQuickCapture={
-          isPlayerView ? undefined : () => setQuickCaptureOpen(true)
-        }
-        onRelationshipWeb={
-          isPlayerView ? undefined : () => setRelationshipWebOpen(true)
-        }
-        onSearch={isPlayerView ? undefined : () => setSearchOpen(true)}
-        onSettings={isPlayerView ? undefined : () => setSettingsOpen(true)}
-        onTheme={() => setMoodPickerOpen(true)}
-      >
-        <SectionContext.Provider value={context}>
-          {missingTarget && (
-            <p role="status">This record is archived or unavailable.</p>
-          )}
-          {children}
-          <CampaignSearchDialog
-            onClose={() => setSearchOpen(false)}
-            open={searchOpen}
-          />
-          <QuickCaptureModal
-            isOpen={!isPlayerView && quickCaptureOpen}
-            onClose={() => setQuickCaptureOpen(false)}
-          />
-          <MoodPickerModal
-            isOpen={moodPickerOpen}
-            onClose={() => setMoodPickerOpen(false)}
-          />
-          <RelationshipWebModal
-            isOpen={relationshipWebOpen}
-            onClose={() => setRelationshipWebOpen(false)}
-            onNavigateToEntity={handleNavigateToEntity}
-          />
-          <CampaignSettingsModal
-            campaign={context.bundle.catalog.campaign}
-            isEditable={context.store.editable}
-            onRestored={context.store.reload}
-            isOpen={!isPlayerView && settingsOpen}
-            onClose={() => setSettingsOpen(false)}
-          />
-        </SectionContext.Provider>
-      </StudioFrame>
-    </MoodProvider>
+      <SectionContext.Provider value={context}>
+        {isPlayerView && <PlayerViewBanner />}
+        {missingTarget && (
+          <p role="status">This record is archived or unavailable.</p>
+        )}
+        {children}
+        <CampaignSearchDialog
+          onClose={() => setSearchOpen(false)}
+          open={searchOpen}
+        />
+        <QuickCaptureModal
+          isOpen={!isPlayerView && quickCaptureOpen}
+          onClose={() => setQuickCaptureOpen(false)}
+        />
+        <MoodPickerModal
+          isOpen={moodPickerOpen}
+          onClose={() => setMoodPickerOpen(false)}
+        />
+        <RelationshipWebModal
+          isOpen={relationshipWebOpen}
+          onClose={() => setRelationshipWebOpen(false)}
+          onNavigateToEntity={handleNavigateToEntity}
+        />
+        <CampaignSettingsModal
+          campaign={context.bundle.catalog.campaign}
+          isEditable={context.store.editable}
+          onRestored={context.store.reload}
+          isOpen={!isPlayerView && settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+        />
+      </SectionContext.Provider>
+    </StudioFrame>
   );
 }

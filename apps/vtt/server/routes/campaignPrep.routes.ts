@@ -26,6 +26,7 @@ import {
   EncounterMaterializationError,
   EncounterMaterializer,
 } from '../campaign-prep/EncounterMaterializer.js';
+import { resolveCampaignAssetMetadata } from './handoutAssetUrl.js';
 import { SessionPlanEncounterDeployer } from '../campaign-prep/SessionPlanEncounterDeployer.js';
 import {
   SessionPlanPublishingError,
@@ -97,6 +98,7 @@ export interface CampaignPrepRouterOptions {
   author: CampaignPrepAuthor;
   db: CampaignPrepDatabase;
   publisher: SessionPlanPublisher;
+  resolveAssetMetadata?: typeof resolveCampaignAssetMetadata;
 }
 
 const OBJECT_KINDS = new Set<CampaignPrepObjectKind>([
@@ -165,6 +167,7 @@ export function createCampaignPrepRouter({
   author,
   db,
   publisher,
+  resolveAssetMetadata = resolveCampaignAssetMetadata,
 }: CampaignPrepRouterOptions): Router {
   const router = Router();
 
@@ -415,6 +418,7 @@ export function createCampaignPrepRouter({
       try {
         const materializer = new EncounterMaterializer({
           campaignPrep: db.campaignPrep,
+          campaigns: db.campaigns,
           libraryObjects: db.libraryObjects,
         });
         const result = await materializer.materialize({
@@ -517,6 +521,50 @@ export function createCampaignPrepRouter({
       return res.status(500).json({ error: 'Failed to list pinned objects' });
     }
   });
+
+  router.get(
+    '/campaigns/:campaignId/prep/assets/:assetId',
+    async (req: Request, res: Response) => {
+      try {
+        const campaignId = routeParameter(req.params.campaignId);
+        const assetId = routeParameter(req.params.assetId);
+        if (
+          !assetId ||
+          !/^[a-zA-Z0-9._:-]+$/.test(assetId) ||
+          assetId.includes('..')
+        ) {
+          return res.status(400).json({ error: 'Invalid assetId' });
+        }
+        const referenced =
+          (await db.campaignPrep.isAssetReferencedInCampaign?.(
+            campaignId,
+            assetId,
+          )) ?? false;
+        if (!referenced) {
+          return res
+            .status(404)
+            .json({ error: 'Asset is not linked to this campaign.' });
+        }
+        const members =
+          (await db.campaigns.listCampaignMembers?.(campaignId)) ?? [];
+        const callerId = sessionUserId(req);
+        const candidateUserIds = [
+          ...(callerId ? [callerId] : []),
+          ...members.map((member) => member.userId),
+        ];
+        const resolved = await resolveAssetMetadata(candidateUserIds, assetId);
+        if (!resolved) {
+          return res.status(404).json({ error: 'Campaign asset not found.' });
+        }
+        return res.json({ assetId, ...resolved });
+      } catch (error) {
+        console.error('Failed to resolve campaign asset:', error);
+        return res
+          .status(500)
+          .json({ error: 'Failed to resolve campaign asset' });
+      }
+    },
+  );
 
   router.post(
     '/campaigns/:campaignId/prep/objects/:objectId/pin',
@@ -872,7 +920,19 @@ export function createCampaignPrepRouter({
             .status(404)
             .json({ error: 'No active session plan found' });
         }
-        return res.json(result);
+        const latestPublishedRevision =
+          typeof db.campaignPrep.getLatestPublishedPlanRevision === 'function'
+            ? await db.campaignPrep.getLatestPublishedPlanRevision(
+                campaignId,
+                result.activation.sessionPlanId,
+              )
+            : null;
+        return res.json({
+          ...result,
+          ...(latestPublishedRevision !== null
+            ? { latestPublishedRevision }
+            : {}),
+        });
       } catch (error) {
         if (error instanceof SessionPlanActivationError)
           return res.status(activationErrorStatus(error)).json({error: error.message});
@@ -880,6 +940,67 @@ export function createCampaignPrepRouter({
         return res
           .status(500)
           .json({ error: 'Failed to get active session plan' });
+      }
+    },
+  );
+
+  router.get(
+    '/campaigns/:campaignId/session-plans/activations',
+    async (req, res) => {
+      try {
+        const campaignId = routeParameter(req.params.campaignId);
+        const activations =
+          typeof db.campaignPrep.listActiveSessionPlanActivations === 'function'
+            ? await db.campaignPrep.listActiveSessionPlanActivations(campaignId)
+            : [];
+        return res.json({ activations });
+      } catch (error) {
+        console.error('Failed to list active session plan runs:', error);
+        return res
+          .status(500)
+          .json({ error: 'Failed to list active session plan runs' });
+      }
+    },
+  );
+
+  router.get(
+    '/campaigns/:campaignId/session-plans/activations/:activationId',
+    async (req, res) => {
+      const campaignId = routeParameter(req.params.campaignId);
+      const activationId = routeParameter(req.params.activationId);
+      if (!isUuid(activationId)) {
+        return res
+          .status(400)
+          .json({ error: 'activationId must be a valid UUID' });
+      }
+      try {
+        const result = await db.campaignPrep.getActivation(
+          campaignId,
+          activationId,
+        );
+        if (!result) {
+          return res
+            .status(404)
+            .json({ error: 'Session plan activation not found' });
+        }
+        const latestPublishedRevision =
+          typeof db.campaignPrep.getLatestPublishedPlanRevision === 'function'
+            ? await db.campaignPrep.getLatestPublishedPlanRevision(
+                campaignId,
+                result.activation.sessionPlanId,
+              )
+            : null;
+        return res.json({
+          ...result,
+          ...(latestPublishedRevision !== null
+            ? { latestPublishedRevision }
+            : {}),
+        });
+      } catch (error) {
+        console.error('Failed to get session plan activation:', error);
+        return res
+          .status(500)
+          .json({ error: 'Failed to get session plan activation' });
       }
     },
   );

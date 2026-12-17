@@ -1589,14 +1589,21 @@ function buildBundle(
     })),
   ].sort((a, b) => updatedAtFor(b.id).localeCompare(updatedAtFor(a.id)));
 
+  const edition =
+    typeof summary.edition === 'string' && summary.edition
+      ? summary.edition
+      : base.campaign.edition || '2024';
+  const is2014 = /2014|5\.1/.test(edition);
+  const ruleset = is2014 ? 'D&D 5e (2014)' : 'D&D 5e (2024)';
+  const catalogEdition = is2014 ? ('2014' as const) : ('2024' as const);
+
   return Object.freeze({
     ...base,
+    campaignRole: summary.role ?? 'owner',
     campaign: {
       ...base.campaign,
-      edition:
-        typeof summary.edition === 'string' && summary.edition
-          ? summary.edition
-          : base.campaign.edition || '2024',
+      edition,
+      ruleset,
       mode:
         summary.mode === 'one-shot'
           ? ('one-shot' as const)
@@ -1674,6 +1681,7 @@ function buildBundle(
     pinnedObjectIds: [...pinnedObjectIds],
     catalog: {
       ...base.catalog,
+      edition: catalogEdition,
       playerCharacters,
     },
     source: 'server',
@@ -2419,11 +2427,32 @@ function mergeEntity(
 
 // -------------------------------------------------------------- seeding
 
+const MENTION_REF = /@\[([^\]\n]*)\]\(ref:([\w-]+)\)/g;
+
+function remapMentions(text: string, idMap: Map<string, string>): string {
+  return text.replace(MENTION_REF, (full, label: string, id: string) => {
+    const mapped = idMap.get(id);
+    return mapped ? `@[${label}](ref:${mapped})` : full;
+  });
+}
+
 export function remap(
   entity: Record<string, unknown>,
   idMap: Map<string, string>,
 ): Record<string, unknown> {
   const out = { ...entity };
+  for (const [key, value] of Object.entries(out)) {
+    if (key === 'id' || key === 'campaignId') continue;
+    if (typeof value === 'string' && value.includes('(ref:')) {
+      out[key] = remapMentions(value, idMap);
+    } else if (Array.isArray(value)) {
+      out[key] = value.map((entry) =>
+        typeof entry === 'string' && entry.includes('(ref:')
+          ? remapMentions(entry, idMap)
+          : entry,
+      );
+    }
+  }
   for (const key of SINGLE_REF_KEYS) {
     if (typeof out[key] === 'string') {
       const mapped = idMap.get(out[key] as string);
@@ -2579,10 +2608,20 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
   // Fixture lore and handouts both become campaign-wide notes (seedNotes).
   const { notes, clueNoteIds } = seedNotes(fixture);
   notes.forEach((note) => idMap.set(note.id, newId()));
-  for (const [clueId, noteId] of clueNoteIds) {
-    const mapped = idMap.get(noteId);
-    if (mapped) idMap.set(clueId, mapped);
+  if ((fixture.secrets ?? []).length > 0) {
+    for (const clue of fixture.clues) {
+      const mappedSecret = idMap.get(`secret-${clue.id}`);
+      if (mappedSecret) idMap.set(clue.id, mappedSecret);
+    }
+  } else {
+    for (const [clueId, noteId] of clueNoteIds) {
+      const mapped = idMap.get(noteId);
+      if (mapped) idMap.set(clueId, mapped);
+    }
   }
+  const seededIds = new Set<string>(idMap.values());
+  const seededRevisionOf = (id: string) =>
+    seededIds.has(id) ? 1 : undefined;
 
   const result: SeedResult = {
     campaignId: created.id,
@@ -2613,12 +2652,13 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
       {
         ...note,
         id: newNoteId,
+        body: remapMentions(note.body, idMap),
         anchor: { type: 'campaign' },
         order: noteIndex,
       },
       created.id,
     );
-    const failure = await postNew(created.id, 'note', entity);
+    const failure = await postNew(created.id, 'note', entity, seededRevisionOf);
     if (!failure) {
       count('note');
       createdEntryIds.add(newNoteId);
@@ -2679,6 +2719,7 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
         ...mapSettingsSchema.parse(sourceMap),
         title: str(sourceMap.title),
         description: str(sourceMap.description ?? ''),
+        ...(sourceMap.imagePath ? { imagePath: sourceMap.imagePath } : {}),
         imageAssetRef: sourceMap.imageAssetRef ?? {
           target: 'asset',
           assetId: 'demo-ashes-of-veyra-map',
@@ -2687,7 +2728,12 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
         layers: remappedLayers,
         pins: remappedPins,
       };
-      const failure = await postNew(created.id, 'campaign-map', entity);
+      const failure = await postNew(
+        created.id,
+        'campaign-map',
+        entity,
+        seededRevisionOf,
+      );
       if (!failure) {
         count('campaign-map');
       } else {
@@ -2752,7 +2798,7 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
     if (kind === 'session' && typeof draft.planId === 'string') {
       entity.planId = draft.planId;
     }
-    const failure = await postNew(created.id, kind, entity);
+    const failure = await postNew(created.id, kind, entity, seededRevisionOf);
     if (!failure) {
       count(kind);
       if (['npc', 'location', 'faction', 'quest'].includes(kind)) {
@@ -2986,13 +3032,14 @@ async function postNew(
   campaignId: string,
   kind: EditableKind,
   entity: Entity,
+  revisionOf?: (id: string) => number | undefined,
 ): Promise<string | undefined> {
   const now = new Date().toISOString();
   const response = await http(objectsPath(campaignId), {
     method: 'POST',
     body: JSON.stringify({
       kind: serverKind(kind),
-      data: buildData(campaignId, kind, entity, 1, now, now),
+      data: buildData(campaignId, kind, entity, 1, now, now, revisionOf),
       requestId: newId(),
     }),
   });
@@ -3001,9 +3048,8 @@ async function postNew(
 
 /**
  * Notes to seed from an example: its lore and handouts (already merged into
- * `fixture.notes`, with their audience) plus clues. Session anchors need server session ids and
- * sessions are not seeded, so a session's clues become one campaign-wide note
- * that names the session in its title; unlinked clues share one "Clues" note.
+ * `fixture.notes`, with their audience) plus fallback clue notes when the
+ * fixture does not already define structured secrets.
  */
 function seedNotes(fixture: CampaignFixtureBundle): {
   notes: CampaignNote[];
@@ -3011,6 +3057,9 @@ function seedNotes(fixture: CampaignFixtureBundle): {
 } {
   const notes = [...fixture.notes];
   const clueNoteIds = new Map<string, string>();
+  if ((fixture.secrets ?? []).length > 0) {
+    return { notes, clueNoteIds };
+  }
   const clueLine = (clue: CampaignFixtureBundle['clues'][number]) =>
     `- **${clue.title}** (${clue.status}): ${clue.meaning}`;
   const linked = new Set<string>();

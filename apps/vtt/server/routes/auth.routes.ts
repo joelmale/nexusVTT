@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request, type RequestHandler } from 'express';
 import type { PassportStatic } from 'passport';
 import type { DatabaseService } from '../database.js';
 import { toAuthResponse } from '../utils/publicUser.js';
@@ -117,8 +117,68 @@ export function createAuthRouter({
     }
   });
 
+  type OAuthSession = NonNullable<Request['session']> & {
+    oauthReturnTo?: string;
+  };
+
+  const getSafeInternalReturnTo = (raw: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (
+      !trimmed.startsWith('/') ||
+      trimmed.startsWith('//') ||
+      trimmed.includes('\\')
+    ) {
+      return undefined;
+    }
+    for (let i = 0; i < trimmed.length; i += 1) {
+      const code = trimmed.charCodeAt(i);
+      if (code < 32 || code === 127) return undefined;
+    }
+    return trimmed;
+  };
+
+  const captureOAuthReturnTo: RequestHandler = (req, _res, next) => {
+    const safeReturnTo = getSafeInternalReturnTo(req.query.returnTo);
+    const session = req.session as OAuthSession | undefined;
+    if (session) {
+      if (safeReturnTo) {
+        session.oauthReturnTo = safeReturnTo;
+      } else {
+        delete session.oauthReturnTo;
+      }
+    }
+    next();
+  };
+
+  const consumeOAuthRedirect = (req: Request): string => {
+    const session = req.session as OAuthSession | undefined;
+    const stored = getSafeInternalReturnTo(session?.oauthReturnTo);
+    if (session) {
+      delete session.oauthReturnTo;
+    }
+    if (stored) {
+      if (process.env.FRONTEND_URL) {
+        try {
+          const origin = new URL(process.env.FRONTEND_URL).origin;
+          return `${origin}${stored}`;
+        } catch {
+          return stored;
+        }
+      }
+      return stored;
+    }
+    return (
+      process.env.FRONTEND_URL ||
+      (process.env.NODE_ENV === 'production'
+        ? '/campaign-home'
+        : 'http://localhost:5173/campaign-home')
+    );
+  };
+
   router.get(
     '/auth/google',
+    captureOAuthReturnTo,
     passport.authenticate('google', { scope: ['profile', 'email'] }),
   );
   router.get('/auth/google/callback', (req, res, next) => {
@@ -141,32 +201,21 @@ export function createAuthRouter({
             return res.redirect('/?oauthError=google_session_error');
           }
 
-          // In production, use relative path or configured URL
-          // In development, use localhost with Vite dev server port
-          const redirectUrl =
-            process.env.FRONTEND_URL ||
-            (process.env.NODE_ENV === 'production'
-              ? '/campaign-home'
-              : 'http://localhost:5173/campaign-home');
-
-          res.redirect(redirectUrl);
+          res.redirect(consumeOAuthRedirect(req));
         });
       },
     )(req, res, next);
   });
-  router.get('/auth/discord', passport.authenticate('discord'));
+  router.get(
+    '/auth/discord',
+    captureOAuthReturnTo,
+    passport.authenticate('discord'),
+  );
   router.get(
     '/auth/discord/callback',
     passport.authenticate('discord', { failureRedirect: '/' }),
     (req, res) => {
-      // In production, use relative path or configured URL
-      // In development, use localhost with Vite dev server port
-      const redirectUrl =
-        process.env.FRONTEND_URL ||
-        (process.env.NODE_ENV === 'production'
-          ? '/campaign-home'
-          : 'http://localhost:5173/campaign-home');
-      res.redirect(redirectUrl);
+      res.redirect(consumeOAuthRedirect(req));
     },
   );
   router.get('/auth/logout', (req, res, next) => {

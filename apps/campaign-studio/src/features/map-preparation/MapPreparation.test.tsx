@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+import { renderInSection } from '@/features/section-shell/testUtils';
+
 import type { MapPreparationViewModel } from './mapPreparationModels';
 import { MapPreparation } from './MapPreparation';
 
@@ -107,13 +109,12 @@ describe('MapPreparation', () => {
     ).toBeInTheDocument();
   });
 
-  it('toggles layers and sends planned map commands to the registry callback', async () => {
-    const user = userEvent.setup();
+  it('toggles layers, gates onCapability behind !editable, and supports map options menu (CSA-37)', async () => {
     const onCapability = vi.fn();
-    render(
-      <MemoryRouter>
-        <MapPreparation model={model} onCapability={onCapability} />
-      </MemoryRouter>,
+    const onRenameMap = vi.fn().mockResolvedValue(undefined);
+    const { user, rerender } = renderInSection(
+      <MapPreparation editable={false} model={model} onCapability={onCapability} />,
+      { path: '/demo/ashes-of-veyra/maps' },
     );
 
     await user.click(
@@ -124,6 +125,26 @@ describe('MapPreparation', () => {
     ).toBeNull();
     await user.click(screen.getByRole('button', { name: /add pin/i }));
     expect(onCapability).toHaveBeenCalledWith('map.pin.create');
+
+    onCapability.mockClear();
+    rerender(
+      <MapPreparation
+        editable={true}
+        model={model}
+        onCapability={onCapability}
+        onRenameMap={onRenameMap}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /add pin/i }));
+    expect(onCapability).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Open map options' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename map' }));
+    const titleInput = screen.getByLabelText('Map title');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Renamed Pier Map');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onRenameMap).toHaveBeenCalledWith('Renamed Pier Map');
   });
 
   it('edits pin label and saves changes via onSave callback', async () => {

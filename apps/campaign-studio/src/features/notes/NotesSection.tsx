@@ -30,9 +30,11 @@ import {
   anchorFromKey,
   anchorLabel,
   anchorOptions,
+  audienceStatusLabel,
   audienceSummary,
   buildNotesModel,
   isShared,
+  noteAudienceStatus,
   noteDraftToPatch,
   noteToDraft,
   type NoteDraft,
@@ -50,7 +52,19 @@ function NoteRowContent({ row }: { row: NoteRow }) {
         ) : null}
       </span>
       <span className={styles.anchorChip}>{row.anchorLabel}</span>
-      {row.shared ? <StatusBadge tone="info">Shared</StatusBadge> : null}
+      {row.audienceStatus !== 'private' ? (
+        <StatusBadge
+          tone={
+            row.audienceStatus === 'sent'
+              ? 'positive'
+              : row.audienceStatus === 'ready'
+                ? 'info'
+                : 'neutral'
+          }
+        >
+          {row.audienceStatusLabel}
+        </StatusBadge>
+      ) : null}
     </>
   );
 }
@@ -170,14 +184,19 @@ function NoteDetail({ note }: { note: CampaignNote }) {
       <p className={styles.meta}>{anchorLabel(bundle, note.anchor)}</p>
       {shared ? (
         <p className={styles.sharedNote} role="note">
-          <strong>{audienceSummary(note.audience, characters)}.</strong>{' '}
+          <strong>
+            {audienceSummary(note.audience, characters)} —{' '}
+            {audienceStatusLabel(noteAudienceStatus(note))}.
+          </strong>{' '}
           {note.audience === 'all'
             ? note.body.trim()
-              ? 'The table owner can reveal this handout during play.'
+              ? 'The table owner can reveal this handout during live VTT play.'
               : 'Add text before preparing a handout.'
-            : 'Selected characters only. This note is excluded from table-wide reveals.'}
+            : 'Selected-character audience targeting is stored for prep only and cannot be broadcast live to specific players yet.'}
         </p>
-      ) : null}
+      ) : (
+        <p className={styles.meta}>Private — DM prep only.</p>
+      )}
       {note.body.trim() ? (
         <MarkdownBody
           renderMention={(id, label) => <MentionChip id={id} label={label} />}
@@ -380,7 +399,7 @@ export function NotesSection() {
           stats={[
             { label: 'Notes', value: model.total },
             {
-              label: 'Shared',
+              label: 'Ready for reveal',
               value: isPlayerView
                 ? model.total
                 : bundle.notes.filter(isShared).length,

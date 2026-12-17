@@ -1013,10 +1013,18 @@ export const FALLBACK_SRD_ITEMS_2024: SrdItem[] = [
 /**
  * 2014 legacy items mirroring the 2024 catalog with 2014 ruleset tag.
  */
+function stripMasteryFor2014(description: string): string {
+  return description
+    .replace(/\s*Weapon Mastery:\s*[^.]+\.?/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export const FALLBACK_SRD_ITEMS_2014: SrdItem[] = FALLBACK_SRD_ITEMS_2024.map((item) => ({
   ...item,
   id: item.id.replace('srd-2024-', 'srd-2014-'),
   ruleset: '2014',
+  description: stripMasteryFor2014(item.description),
 }));
 
 export function getFallbackSrdCatalog(ruleset = '2024'): SrdItem[] {

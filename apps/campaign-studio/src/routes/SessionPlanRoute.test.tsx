@@ -98,9 +98,7 @@ describe('SessionPlanRoute', () => {
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: /published \(rev 4\)/i }),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/published \(rev 4\)/i)).toBeInTheDocument();
     });
 
     expect(
@@ -127,7 +125,7 @@ describe('SessionPlanRoute', () => {
       expect(campaignPrepApi.fetchSessionPlanStatus).toHaveBeenCalled();
     });
 
-    expect(screen.getByRole('button', { name: /^draft/i })).toBeInTheDocument();
+    expect(screen.getByText(/^draft$/i)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /play in vtt/i })).toBeNull();
   });
 
@@ -143,7 +141,7 @@ describe('SessionPlanRoute', () => {
     });
 
     // Does not crash or lock up; remains in Draft
-    expect(screen.getByRole('button', { name: /^draft/i })).toBeInTheDocument();
+    expect(screen.getByText(/^draft$/i)).toBeInTheDocument();
   });
 
   it('publishes the plan and updates to published state with resulting revision', async () => {
@@ -198,9 +196,7 @@ describe('SessionPlanRoute', () => {
     });
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: /published \(rev 5\)/i }),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/published \(rev 5\)/i)).toBeInTheDocument();
     });
     expect(
       screen.getAllByText('Published revision 5 to Nexus VTT.').length,
@@ -266,9 +262,7 @@ describe('SessionPlanRoute', () => {
     renderRoute();
 
     await waitFor(() => {
-      expect(
-        screen.getByRole('button', { name: /published \(rev 4\)/i }),
-      ).toBeInTheDocument();
+      expect(screen.getByText(/published \(rev 4\)/i)).toBeInTheDocument();
     });
 
     const activateBtns = screen.getAllByRole('button', {
@@ -303,9 +297,7 @@ describe('SessionPlanRoute', () => {
     });
     await user.click(createDraftButtons[0]);
 
-    expect(
-      screen.getByRole('button', { name: /draft from rev 4/i }),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/draft from rev 4/i)).toBeInTheDocument();
     expect(
       screen.getAllByText('Draft created from published revision 4.').length,
     ).toBeGreaterThanOrEqual(1);
@@ -353,6 +345,10 @@ describe('SessionPlanRoute', () => {
       name: /restart run in vtt/i,
     });
     await user.click(restartButtons[0]);
+    const confirmRestart = await screen.findByRole('button', {
+      name: 'Restart run',
+    });
+    await user.click(confirmRestart);
 
     await waitFor(() => {
       expect(campaignPrepApi.activateSessionPlan).toHaveBeenCalledOnce();
@@ -812,5 +808,63 @@ describe('SessionPlanRoute conflicting save reconciliation (CS-INT-09)', () => {
     expect(within(dialog).getByText('Teaser from owner')).toBeInTheDocument();
     // Must not auto-retry over a same-field conflict
     expect(writeAttempts).toBe(1);
+  });
+
+  it('shows Copy published plan link instead of Play in VTT for co-DMs (CSA-59 / CS-INT-10)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(campaignPrepApi.fetchSessionPlanStatus).mockResolvedValueOnce({
+      isActivated: false,
+      planId: '33333333-3333-4333-8333-333333333333',
+      published: true,
+      revision: 2,
+      status: 'ready',
+    });
+
+    const coDmBundle: import('@/demo/fixture-registry').CampaignFixtureBundle = {
+      ...makeServerBundle(structuredClone(initialPlan)),
+      campaignRole: 'co-dm',
+    };
+    const controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController =
+      {
+        load: vi.fn(async () => coDmBundle),
+        getLatestBundle: () => coDmBundle,
+        getSessionRevisions: () => ({}),
+        updateItem: vi.fn(async () => ({ ok: true })),
+        addItem: vi.fn(),
+        removeItem: vi.fn(),
+        restoreItem: vi.fn(),
+        getBacklinks: vi.fn(async () => []),
+        togglePin: vi.fn(),
+      };
+
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+
+    renderServerRoute(controller);
+
+    await waitFor(
+      () => {
+        expect(screen.getByText(/published \(rev 2\)/i)).toBeInTheDocument();
+      },
+      { timeout: 4000 },
+    );
+
+    expect(
+      screen.queryByRole('button', { name: /play in vtt|restart run in vtt/i }),
+    ).toBeNull();
+    const copyButtons = screen.getAllByRole('button', {
+      name: /copy published plan link/i,
+    });
+    expect(copyButtons.length).toBeGreaterThanOrEqual(1);
+
+    await user.click(copyButtons[0]!);
+    expect(writeText).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getAllByText('Published plan link copied for the campaign owner.')
+        .length,
+    ).toBeGreaterThanOrEqual(1);
   });
 });

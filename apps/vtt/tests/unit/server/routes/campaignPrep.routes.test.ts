@@ -24,6 +24,7 @@ describe('campaign prep routes', () => {
   let campaigns: {
     getCampaignById: ReturnType<typeof vi.fn>;
     getCampaignAccess: ReturnType<typeof vi.fn>;
+    listCampaignMembers: ReturnType<typeof vi.fn>;
   };
   let coDmIds: Set<string>;
   let campaignPrep: {
@@ -37,8 +38,11 @@ describe('campaign prep routes', () => {
     activateSessionPlan: ReturnType<typeof vi.fn>;
     getActiveSessionPlanActivation: ReturnType<typeof vi.fn>;
     getActivation: ReturnType<typeof vi.fn>;
+    listActiveSessionPlanActivations: ReturnType<typeof vi.fn>;
+    getLatestPublishedPlanRevision: ReturnType<typeof vi.fn>;
     advanceSessionPlanActivation: ReturnType<typeof vi.fn>;
     updateSessionPlanActivationProgress: ReturnType<typeof vi.fn>;
+    isAssetReferencedInCampaign: ReturnType<typeof vi.fn>;
   };
   let commandReceipts: { getReceipt: ReturnType<typeof vi.fn> };
   let domainCommands: { execute: ReturnType<typeof vi.fn> };
@@ -49,6 +53,7 @@ describe('campaign prep routes', () => {
     addRevision: ReturnType<typeof vi.fn>;
   };
   let publisher: { publish: ReturnType<typeof vi.fn> };
+  let resolveAssetMetadata: ReturnType<typeof vi.fn>;
   let author: {
     create: ReturnType<typeof vi.fn>;
     revise: ReturnType<typeof vi.fn>;
@@ -72,6 +77,10 @@ describe('campaign prep routes', () => {
         role:
           caller === USER_ID ? 'owner' : coDmIds.has(caller) ? 'co-dm' : null,
       })),
+      listCampaignMembers: vi.fn(async () => [
+        { userId: USER_ID, role: 'owner' },
+        ...[...coDmIds].map((id) => ({ userId: id, role: 'co-dm' })),
+      ]),
     };
     campaignPrep = {
       getObject: vi.fn(),
@@ -84,8 +93,11 @@ describe('campaign prep routes', () => {
       activateSessionPlan: vi.fn(),
       getActiveSessionPlanActivation: vi.fn(),
       getActivation: vi.fn(),
+      listActiveSessionPlanActivations: vi.fn().mockResolvedValue([]),
+      getLatestPublishedPlanRevision: vi.fn().mockResolvedValue(null),
       advanceSessionPlanActivation: vi.fn(),
       updateSessionPlanActivationProgress: vi.fn(),
+      isAssetReferencedInCampaign: vi.fn().mockResolvedValue(false),
     };
     commandReceipts = { getReceipt: vi.fn().mockResolvedValue(null) };
     domainCommands = { execute: vi.fn() };
@@ -101,6 +113,7 @@ describe('campaign prep routes', () => {
       addRevision: vi.fn(),
     };
     publisher = { publish: vi.fn() };
+    resolveAssetMetadata = vi.fn().mockResolvedValue(undefined);
     author = {
       create: vi.fn(),
       revise: vi.fn(),
@@ -131,6 +144,7 @@ describe('campaign prep routes', () => {
           libraryObjects,
         } as never,
         publisher,
+        resolveAssetMetadata: resolveAssetMetadata as never,
       }),
     );
 
@@ -1138,6 +1152,93 @@ describe('campaign prep routes', () => {
       expect(resUnlinked.status).toBe(422);
       const jsonUnlinked = await resUnlinked.json();
       expect(jsonUnlinked.error).toMatch(/Link these monsters to the catalog/);
+    });
+  });
+
+  describe('campaign-authorized cross-account assets (CS-INT-10)', () => {
+    it('resolves campaign-referenced assets across co-DM accounts while blocking unattached assets', async () => {
+      const CO_DM_ID = '33333333-3333-4333-8333-333333333333';
+      coDmIds.add(CO_DM_ID);
+      campaignPrep.isAssetReferencedInCampaign.mockResolvedValueOnce(false);
+
+      const unattached = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/prep/assets/private-asset`,
+      );
+      expect(unattached.status).toBe(404);
+      expect(resolveAssetMetadata).not.toHaveBeenCalled();
+
+      campaignPrep.isAssetReferencedInCampaign.mockResolvedValueOnce(true);
+      resolveAssetMetadata.mockResolvedValueOnce({
+        url: '/users/co-dm/map.png',
+        width: 1600,
+        height: 900,
+      });
+
+      const attached = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/prep/assets/co-dm-map`,
+      );
+      expect(attached.status).toBe(200);
+      expect(await attached.json()).toEqual({
+        assetId: 'co-dm-map',
+        url: '/users/co-dm/map.png',
+        width: 1600,
+        height: 900,
+      });
+      expect(resolveAssetMetadata).toHaveBeenCalledWith(
+        [USER_ID, USER_ID, CO_DM_ID],
+        'co-dm-map',
+      );
+    });
+  });
+
+  describe('session-plan activation listing and completed lookup (CS-INT-05, CS-INT-12)', () => {
+    it('lists active runs, fetches a specific activation, and includes latestPublishedRevision on /active', async () => {
+      const ACT_ID = '99999999-9999-4999-8999-999999999999';
+      campaignPrep.getActiveSessionPlanActivation.mockResolvedValueOnce({
+        activation: { id: ACT_ID, sessionPlanId: PLAN_ID, planRevision: 2 },
+        plan: { id: PLAN_ID, revision: 2 },
+      });
+      campaignPrep.getLatestPublishedPlanRevision.mockResolvedValueOnce(4);
+
+      const activeRes = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/session-plans/active`,
+      );
+      expect(activeRes.status).toBe(200);
+      expect(await activeRes.json()).toMatchObject({
+        latestPublishedRevision: 4,
+      });
+
+      campaignPrep.listActiveSessionPlanActivations.mockResolvedValueOnce([
+        {
+          activation: { id: ACT_ID, sessionPlanId: PLAN_ID, planRevision: 2 },
+          planTitle: 'Act I',
+          latestPublishedRevision: 4,
+        },
+      ]);
+      const listRes = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/session-plans/activations`,
+      );
+      expect(listRes.status).toBe(200);
+      expect((await listRes.json()).activations).toHaveLength(1);
+
+      const badRes = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/session-plans/activations/not-a-uuid`,
+      );
+      expect(badRes.status).toBe(400);
+
+      campaignPrep.getActivation.mockResolvedValueOnce({
+        activation: { id: ACT_ID, sessionPlanId: PLAN_ID, planRevision: 2, status: 'completed' },
+        plan: { id: PLAN_ID, revision: 2 },
+      });
+      campaignPrep.getLatestPublishedPlanRevision.mockResolvedValueOnce(4);
+      const getRes = await fetch(
+        `${baseUrl}/api/campaigns/${CAMPAIGN_ID}/session-plans/activations/${ACT_ID}`,
+      );
+      expect(getRes.status).toBe(200);
+      expect(await getRes.json()).toMatchObject({
+        activation: { id: ACT_ID, status: 'completed' },
+        latestPublishedRevision: 4,
+      });
     });
   });
 });

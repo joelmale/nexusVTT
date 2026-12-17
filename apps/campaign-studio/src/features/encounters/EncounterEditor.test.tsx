@@ -1,11 +1,14 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
+import { ashesOfVeyra } from '@/demo/ashes-of-veyra';
+import { getFixtureBundle } from '@/demo/fixture-registry';
 import { EditableSection } from '@/features/section-shell/EditableSection';
 import type { BundleStore } from '@/features/section-shell/bundleStore';
 import { renderInSection } from '@/features/section-shell/testUtils';
 
 import { EncounterEditor } from './EncounterEditor';
+import { clearMonsterCatalogCache } from './monsterCatalog';
 
 const initial = {
   title: 'Dock ambush',
@@ -290,5 +293,38 @@ describe('EncounterEditor', () => {
         }),
       ),
     );
+  });
+
+  it('queries the server monster catalog matching the bundle edition (CSA-28)', async () => {
+    clearMonsterCatalogCache();
+    const baseBundle = getFixtureBundle('ashes-of-veyra');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ entities: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+    const { user } = renderInSection(<Harness />, {
+      bundle: {
+        campaign: {
+          ...ashesOfVeyra.campaign,
+          edition: '2014',
+        },
+        catalog: {
+          ...baseBundle.catalog,
+          edition: '2014',
+        },
+      },
+      store: editable(),
+    });
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/rules/catalog/entities?type=monster&ruleset=2014',
+        { credentials: 'include' },
+      );
+    });
+    clearMonsterCatalogCache();
+    fetchSpy.mockRestore();
   });
 });

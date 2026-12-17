@@ -3,6 +3,24 @@ import type {
   CampaignNpc,
   CampaignSecret,
 } from '@/demo/fixture-registry';
+import {
+  ITEM_TYPE_LABELS,
+  RARITY_LABELS,
+} from '@/features/items/itemsModel';
+
+function formatCategoryLabel(
+  raw: string,
+  labels: Record<string, string>,
+): string {
+  const normalized = raw.trim().toLowerCase().replace(/[-\s]+/g, '_');
+  if (labels[normalized]) return labels[normalized];
+  if (labels[raw]) return labels[raw];
+  return normalized
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
 
 export interface PlayerViewItemResult {
   /** 'concealed' if undiscovered, 'unidentified' if discovered but not identified, 'revealed' if identified. */
@@ -42,7 +60,7 @@ export function filterPlayerViewItem(
     return {
       visibility: 'unidentified',
       name: displayName,
-      subtitle: `${item.itemType} · Unidentified`,
+      subtitle: `${formatCategoryLabel(item.itemType, ITEM_TYPE_LABELS)} · Unidentified`,
       rarityDisplay: 'Unknown Rarity',
       description:
         item.description ||
@@ -54,11 +72,13 @@ export function filterPlayerViewItem(
     };
   }
 
+  const rarityLabel = formatCategoryLabel(item.rarity, RARITY_LABELS);
+  const typeLabel = formatCategoryLabel(item.itemType, ITEM_TYPE_LABELS);
   return {
     visibility: 'revealed',
     name: item.name,
-    subtitle: `${item.itemType} · ${item.rarity}`,
-    rarityDisplay: item.rarity,
+    subtitle: `${typeLabel} · ${rarityLabel}`,
+    rarityDisplay: rarityLabel,
     description: item.description,
     mechanics: item.mechanics,
     isMagicRevealed: true,

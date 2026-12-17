@@ -290,28 +290,32 @@ export function OverviewPanel({
                       >
                         Open in section
                       </button>
-                      <button
-                        className={styles.rowMenuItem}
-                        onClick={() => {
-                          setOpenMenuId(null);
-                          onTogglePin?.(record);
-                        }}
-                        role="menuitem"
-                        type="button"
-                      >
-                        Pin / Unpin
-                      </button>
-                      <button
-                        className={`${styles.rowMenuItem} ${styles.rowMenuItemDanger}`}
-                        onClick={() => {
-                          setOpenMenuId(null);
-                          onArchive?.(record, panel.id);
-                        }}
-                        role="menuitem"
-                        type="button"
-                      >
-                        Archive
-                      </button>
+                      {onTogglePin ? (
+                        <button
+                          className={styles.rowMenuItem}
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            onTogglePin(record);
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          Pin / Unpin
+                        </button>
+                      ) : null}
+                      {onArchive ? (
+                        <button
+                          className={`${styles.rowMenuItem} ${styles.rowMenuItemDanger}`}
+                          onClick={() => {
+                            setOpenMenuId(null);
+                            onArchive(record, panel.id);
+                          }}
+                          role="menuitem"
+                          type="button"
+                        >
+                          Archive
+                        </button>
+                      ) : null}
                     </div>
                   )}
                 </div>

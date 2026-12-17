@@ -50,6 +50,27 @@ describe('HandoutSpotlight', () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 
+  it('renders server-delivered publicText immediately without fetching the asset path', () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal('fetch', fetchSpy);
+    render(
+      <HandoutSpotlight
+        handout={{
+          id: 'h-text',
+          title: 'Smuggler Letter',
+          url: '/users/co-dm/letter.txt',
+          publicText: 'Bring two lanterns to the pier.',
+          revealedAt: 0,
+        }}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText('Bring two lanterns to the pier.'),
+    ).toBeInTheDocument();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it('renders without an image', () => {
     render(
       <HandoutSpotlight

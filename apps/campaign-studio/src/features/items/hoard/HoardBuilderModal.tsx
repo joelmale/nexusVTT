@@ -40,6 +40,10 @@ export function HoardBuilderModal({
   const [selectedSessionId, setSelectedSessionId] = useState<string>('');
   const [isAdding, setIsAdding] = useState(false);
   const [addedCount, setAddedCount] = useState<number | null>(null);
+  const [addError, setAddError] = useState<string>();
+  const canEdit = Boolean(
+    store.editable ?? (store as { isEditable?: boolean }).isEditable,
+  );
 
   const titleId = useId();
 
@@ -66,37 +70,45 @@ export function HoardBuilderModal({
 
   const handleRoll = () => {
     setAddedCount(null);
+    setAddError(undefined);
     setResult(rollTreasure({ tier, type, compendiumItems }));
   };
 
   const handleAddAll = async () => {
-    if (!result || isAdding) return;
+    if (!canEdit || !result || isAdding) return;
     setIsAdding(true);
+    setAddError(undefined);
 
     let holder: { kind: CampaignItemHolderKind; id?: string } = {
       kind: 'none',
     };
     if (selectedHolderId !== 'unassigned') {
-      // Check party characters
       const isPc = bundle.campaign.playerCharacters.some(
         (pc) => pc.id === selectedHolderId,
       );
       if (isPc) {
         holder = { kind: 'party-member', id: selectedHolderId };
+      } else if (bundle.locations.some((loc) => loc.id === selectedHolderId)) {
+        holder = { kind: 'location', id: selectedHolderId };
+      } else if (bundle.encounters.some((enc) => enc.id === selectedHolderId)) {
+        holder = { kind: 'encounter', id: selectedHolderId };
       } else {
-        // Check locations
-        const isLoc = bundle.locations.some(
-          (loc) => loc.id === selectedHolderId,
-        );
-        if (isLoc) {
-          holder = { kind: 'location', id: selectedHolderId };
-        } else {
-          holder = { kind: 'npc', id: selectedHolderId };
-        }
+        holder = { kind: 'npc', id: selectedHolderId };
       }
     }
 
     let count = 0;
+    const failures: string[] = [];
+    const recordAttempt = (
+      label: string,
+      res: { ok?: boolean; error?: string } | undefined,
+    ) => {
+      if (res && !res.ok) {
+        failures.push(res.error || label);
+        return;
+      }
+      count++;
+    };
 
     // 1. Add coins if any
     if (result.coins.totalGp > 0) {
@@ -110,7 +122,7 @@ export function HoardBuilderModal({
         .filter(Boolean)
         .join(', ');
 
-      await store.addItem('item', {
+      const res = await store.addItem('item', {
         name: `Coin Hoard (${result.coins.totalGp.toLocaleString()} gp)`,
         itemType: 'treasure',
         rarity: 'common',
@@ -123,12 +135,12 @@ export function HoardBuilderModal({
         identified: true,
         ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
       });
-      count++;
+      recordAttempt('Coin Hoard', res);
     }
 
     // 2. Add valuables
     for (const val of result.valuables) {
-      await store.addItem('item', {
+      const res = await store.addItem('item', {
         name: val.name,
         itemType: 'treasure',
         rarity: 'common',
@@ -141,12 +153,12 @@ export function HoardBuilderModal({
         identified: true,
         ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
       });
-      count++;
+      recordAttempt(val.name, res);
     }
 
     // 3. Add magic items
     for (const item of result.magicItems) {
-      await store.addItem('item', {
+      const res = await store.addItem('item', {
         name: item.name,
         itemType: mapHoardMagicItemType(item.type),
         rarity: item.rarity,
@@ -163,10 +175,21 @@ export function HoardBuilderModal({
         identified: false,
         ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
       });
-      count++;
+      recordAttempt(item.name, res);
     }
 
     setIsAdding(false);
+    if (failures.length > 0) {
+      setAddError(
+        count > 0
+          ? `Added ${count} item(s), but ${failures.length} failed: ${failures[0]}`
+          : failures[0] || 'Could not add treasure items.',
+      );
+      if (count > 0) {
+        onItemsAdded?.();
+      }
+      return;
+    }
     setAddedCount(count);
     onItemsAdded?.();
   };
@@ -363,6 +386,13 @@ export function HoardBuilderModal({
                         </option>
                       ))}
                     </optgroup>
+                    <optgroup label="Encounters">
+                      {bundle.encounters.map((enc) => (
+                        <option key={enc.id} value={enc.id}>
+                          {enc.title}
+                        </option>
+                      ))}
+                    </optgroup>
                   </select>
                 </div>
 
@@ -393,6 +423,12 @@ export function HoardBuilderModal({
           )}
         </div>
 
+        {addError ? (
+          <p className={styles.errorText} role="alert">
+            {addError}
+          </p>
+        ) : null}
+
         <div className={styles.footer}>
           <button className={styles.cancelBtn} onClick={onClose}>
             Close
@@ -400,7 +436,7 @@ export function HoardBuilderModal({
           <button
             className={styles.addBtn}
             onClick={handleAddAll}
-            disabled={!result || isAdding || addedCount !== null}
+            disabled={!canEdit || !result || isAdding || addedCount !== null}
           >
             {addedCount !== null ? (
               <>

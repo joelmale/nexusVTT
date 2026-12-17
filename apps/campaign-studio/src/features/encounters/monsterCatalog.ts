@@ -225,20 +225,29 @@ export async function fetchServerMonsterCatalog(
 export function buildMonsterCatalog(
   sourceOrBundle?:
     | readonly HomebrewMonster[]
-    | { homebrewMonsters?: readonly HomebrewMonster[] }
+    | {
+        homebrewMonsters?: readonly HomebrewMonster[];
+        campaign?: { edition?: string };
+        catalog?: { edition?: string };
+      }
     | null,
   extraMonsters: readonly HomebrewMonster[] = [],
   customCanonical?: readonly CatalogMonster[],
 ): CatalogMonster[] {
   let homebrew: readonly HomebrewMonster[] = [];
+  let fallbackEdition: RulesEdition = SRD_EDITION;
   if (Array.isArray(sourceOrBundle)) {
     homebrew = sourceOrBundle;
-  } else if (
-    sourceOrBundle &&
-    'homebrewMonsters' in sourceOrBundle &&
-    Array.isArray(sourceOrBundle.homebrewMonsters)
-  ) {
-    homebrew = sourceOrBundle.homebrewMonsters;
+  } else if (sourceOrBundle && typeof sourceOrBundle === 'object') {
+    if (
+      'homebrewMonsters' in sourceOrBundle &&
+      Array.isArray(sourceOrBundle.homebrewMonsters)
+    ) {
+      homebrew = sourceOrBundle.homebrewMonsters;
+    }
+    if ('campaign' in sourceOrBundle || 'catalog' in sourceOrBundle) {
+      fallbackEdition = editionOfBundle(sourceOrBundle as CampaignFixtureBundle);
+    }
   }
 
   const allHomebrew =
@@ -250,7 +259,7 @@ export function buildMonsterCatalog(
         ...monster,
         key: srdKey(monster.id),
         source: 'canonical' as const,
-        edition: SRD_EDITION,
+        edition: fallbackEdition,
       }));
 
   const custom: CatalogMonster[] = allHomebrew.map((monster) => ({
@@ -298,6 +307,7 @@ export function useMonsterCatalog(
     | CampaignFixtureBundle
     | {
         homebrewMonsters?: readonly HomebrewMonster[];
+        campaign?: { edition?: string };
         catalog?: { edition?: string };
       }
     | readonly HomebrewMonster[]
@@ -313,8 +323,7 @@ export function useMonsterCatalog(
   } else if (
     bundle &&
     !Array.isArray(bundle) &&
-    'catalog' in bundle &&
-    bundle.catalog
+    ('campaign' in bundle || 'catalog' in bundle)
   ) {
     inferredRuleset = editionOfBundle(bundle as CampaignFixtureBundle);
   }
@@ -326,7 +335,7 @@ export function useMonsterCatalog(
   const cached = monsterCatalogCache.get(ruleset);
 
   const [canonical, setCanonical] = useState<CatalogMonster[]>(
-    cached?.monsters ?? (offlineOnly ? getFallbackMonsterCatalog(ruleset) : []),
+    cached?.monsters ?? getFallbackMonsterCatalog(ruleset),
   );
   const [loading, setLoading] = useState<boolean>(!cached && !offlineOnly);
   const [error, setError] = useState<string | undefined>();
@@ -510,7 +519,8 @@ export function componentFromMonster(monster: CatalogMonster): EncounterComponen
 
 /** 2014 SRD wording ('5.1') maps to the 2014 rules; everything else is 2024. */
 export function editionOfBundle(bundle: CampaignFixtureBundle): RulesEdition {
-  return /2014|5\.1/.test(bundle.catalog?.edition ?? '') ? '2014' : '2024';
+  const edition = bundle.campaign?.edition || bundle.catalog?.edition || '';
+  return /2014|5\.1/.test(edition) ? '2014' : '2024';
 }
 
 export function partyLevelsOf(bundle: CampaignFixtureBundle): number[] {

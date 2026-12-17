@@ -6,7 +6,7 @@ import type { CampaignEntry } from '@nexus/game-contracts';
 
 import { campaignPrepClient } from '@/services/campaignPrepClient';
 import type { PanelComponentProps } from '@/services/panelRegistry';
-import { getCampaignStudioUrl } from '@/utils/productUrls';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
 import styles from './CampaignEntryPanel.module.css';
 
 function studioSectionForKind(kind: CampaignEntry['kind'] | undefined): string {
@@ -87,9 +87,8 @@ export const CampaignEntryPanel: React.FC<PanelComponentProps> = ({ link }) => {
 
   const studioLatestHref = useMemo(() => {
     if (!link.campaignId) return undefined;
-    const base = getCampaignStudioUrl();
     const section = studioSectionForKind(entry?.kind);
-    return `${base}campaigns/${encodeURIComponent(link.campaignId)}/${section}`;
+    return buildCampaignStudioUrl(link.campaignId, section);
   }, [link.campaignId, entry?.kind]);
 
   if (!link.campaignId) {

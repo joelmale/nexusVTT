@@ -3,6 +3,7 @@ import Check from 'lucide-react/dist/esm/icons/check';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right';
 import Clock3 from 'lucide-react/dist/esm/icons/clock-3';
+import ExternalLink from 'lucide-react/dist/esm/icons/external-link';
 import Eye from 'lucide-react/dist/esm/icons/eye';
 import FilePenLine from 'lucide-react/dist/esm/icons/file-pen-line';
 import FileText from 'lucide-react/dist/esm/icons/file-text';
@@ -11,6 +12,7 @@ import Link2 from 'lucide-react/dist/esm/icons/link-2';
 import ListFilter from 'lucide-react/dist/esm/icons/list-filter';
 import MessageSquareText from 'lucide-react/dist/esm/icons/message-square-text';
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal';
+import PanelRightOpen from 'lucide-react/dist/esm/icons/panel-right-open';
 import Play from 'lucide-react/dist/esm/icons/play';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw';
@@ -20,6 +22,7 @@ import Sparkles from 'lucide-react/dist/esm/icons/sparkles';
 import Swords from 'lucide-react/dist/esm/icons/swords';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
+import X from 'lucide-react/dist/esm/icons/x';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -29,6 +32,7 @@ import {
   type CampaignFixtureBundle,
   type CampaignSession,
 } from '@/demo/fixture-registry';
+import { MentionTextarea } from '@/features/mentions/MentionTextarea';
 import { RevisionHistoryModal } from '@/features/revisions/RevisionHistoryModal';
 import { createReadOnlyStore } from '@/features/section-shell/bundleStore';
 import {
@@ -36,9 +40,11 @@ import {
   type SectionContextValue,
 } from '@/features/section-shell/SectionContext';
 import { RunSheetExportModal } from '@/features/sessions/export/RunSheetExportModal';
+import { SessionPlannerModal } from '@/features/sessions/SessionPlannerModal';
 
 import { resolveEncounterMonsters } from './buildSessionPlanModel';
 import type {
+  DependencyViewModel,
   LibraryObject,
   LibraryObjectType,
   SessionPlanViewModel,
@@ -50,6 +56,11 @@ import { toCommandSelectValue, type StepCommandType } from './stepCommand';
 interface SessionPlanProps {
   bundle?: CampaignFixtureBundle;
   session?: CampaignSession;
+  campaignId?: string;
+  activeActivationId?: string;
+  pinnedRevision?: number;
+  latestPublishedRevision?: number;
+  onArchiveSession?: () => Promise<void> | void;
   onAuthoringChange?: (
     patch: Partial<import('@/demo/ashes-of-veyra/types').SessionPlan>,
   ) => void;
@@ -61,6 +72,7 @@ interface SessionPlanProps {
   model: SessionPlanViewModel;
   onCapability: (capabilityId: CapabilityId) => void;
   onPublish?: (steps: SessionStepViewModel[]) => void;
+  canActivate?: boolean;
   onActivate?: (steps: SessionStepViewModel[]) => void;
   onBeginDraft?: () => void;
   onDirty?: () => void;
@@ -102,6 +114,11 @@ interface BacklinkItem {
 export function SessionPlan({
   bundle,
   session,
+  campaignId,
+  activeActivationId,
+  pinnedRevision,
+  latestPublishedRevision,
+  onArchiveSession,
   onAuthoringChange,
   onSaveDraft,
   onRestorePlan,
@@ -110,6 +127,7 @@ export function SessionPlan({
   onCapability,
   onPublish,
   onActivate,
+  canActivate = Boolean(onActivate || !onPublish),
   onBeginDraft,
   onDirty,
   onStepsChange,
@@ -144,7 +162,6 @@ export function SessionPlan({
   );
   const [steps, setSteps] = useState(model.steps);
   const [reorderMode, setReorderMode] = useState(false);
-  const dependencies = model.dependencies;
   const [checklist, setChecklist] = useState(model.checklist);
   const [visibility, setVisibility] = useState<'dm-only' | 'shared'>(
     model.authoring?.defaultVisibility ?? 'dm-only',
@@ -157,6 +174,65 @@ export function SessionPlan({
 
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isPlannerOpen, setIsPlannerOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isInspectorDrawerOpen, setIsInspectorDrawerOpen] = useState(false);
+  const [copiedPlanLink, setCopiedPlanLink] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const librarySearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (isMoreMenuOpen) setIsMoreMenuOpen(false);
+        if (isInspectorDrawerOpen) setIsInspectorDrawerOpen(false);
+      } else if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag !== 'INPUT' &&
+          tag !== 'TEXTAREA' &&
+          tag !== 'SELECT' &&
+          !target?.isContentEditable
+        ) {
+          event.preventDefault();
+          librarySearchRef.current?.focus();
+        }
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        isMoreMenuOpen &&
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [isMoreMenuOpen, isInspectorDrawerOpen]);
+
+  const handleCopyPublishedLink = async () => {
+    const href = typeof window !== 'undefined' ? window.location.href : '';
+    if (href && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(href);
+      } catch {
+        // Status confirmation still tells the co-DM to share the page URL.
+      }
+    }
+    setCopiedPlanLink(true);
+  };
 
   useEffect(() => {
     if (!syncVersion) return;
@@ -231,6 +307,76 @@ export function SessionPlan({
     () => filteredObjects.find((item) => item.id === selectedObjectId),
     [filteredObjects, selectedObjectId],
   );
+
+  const dependencies = useMemo<DependencyViewModel[]>(() => {
+    const knownStepIds = new Set(
+      model.steps.flatMap((s) =>
+        [s.objectId, s.encounterId, s.sceneTemplateId, s.mapId].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    );
+    const map = new Map<string, DependencyViewModel>();
+    for (const dep of model.dependencies) {
+      if (!knownStepIds.has(dep.id)) {
+        map.set(dep.id, dep);
+      }
+    }
+    const resolveReady = (id: string) =>
+      availableEntities.some((o) => o.id === id) ||
+      Boolean(
+        bundle?.maps.some((m) => m.id === id) ||
+          bundle?.encounters.some((e) => e.id === id) ||
+          bundle?.sceneTemplates.some((s) => s.id === id) ||
+          bundle?.handouts.some((h) => h.id === id) ||
+          bundle?.npcs.some((n) => n.id === id) ||
+          bundle?.locations.some((l) => l.id === id),
+      );
+    const resolveLabel = (id: string, fallback: string) =>
+      availableEntities.find((o) => o.id === id)?.title ??
+      bundle?.maps.find((m) => m.id === id)?.title ??
+      bundle?.encounters.find((e) => e.id === id)?.title ??
+      bundle?.sceneTemplates.find((s) => s.id === id)?.title ??
+      bundle?.handouts.find((h) => h.id === id)?.title ??
+      bundle?.npcs.find((n) => n.id === id)?.name ??
+      bundle?.locations.find((l) => l.id === id)?.name ??
+      fallback;
+
+    for (const step of steps) {
+      const refs: Array<{ id?: string; kind: string; fallback: string }> = [
+        {
+          id: step.objectId,
+          kind: step.objectId?.split('-')[0] ?? 'object',
+          fallback: step.referenceLabel ?? step.title,
+        },
+        {
+          id: step.encounterId,
+          kind: 'encounter',
+          fallback: step.title,
+        },
+        {
+          id: step.sceneTemplateId,
+          kind: 'scene',
+          fallback: step.title,
+        },
+        {
+          id: step.mapId,
+          kind: 'map',
+          fallback: step.title,
+        },
+      ];
+      for (const ref of refs) {
+        if (!ref.id || map.has(ref.id)) continue;
+        map.set(ref.id, {
+          id: ref.id,
+          kind: ref.kind,
+          label: resolveLabel(ref.id, ref.fallback),
+          ready: resolveReady(ref.id),
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [model.dependencies, model.steps, steps, availableEntities, bundle]);
 
   const referencedEntities = useMemo<ReferencedEntityItem[]>(() => {
     const map = new Map<string, ReferencedEntityItem>();
@@ -396,7 +542,88 @@ export function SessionPlan({
     };
   }, [sectionContext, effectiveBundle, model.backHref]);
 
+  const liveSession: CampaignSession = useMemo(() => {
+    const stepKinds: Record<
+      string,
+      import('@/demo/ashes-of-veyra/types').SessionPlanStep['kind']
+    > = {
+      'Opening recap': 'recap',
+      'Activate scene': 'scene',
+      'Open note': 'note',
+      'Deploy encounter': 'encounter',
+      'Share handout': 'handout',
+      'Decision point': 'choice',
+      'Closing beat': 'closing',
+      Reminder: 'reminder',
+      reminder: 'reminder',
+      'open-scene': 'scene',
+      'activate-scene': 'scene',
+      'deploy-encounter': 'encounter',
+      'share-handout': 'handout',
+      'reveal-entry': 'note',
+      'open-entry': 'note',
+    };
+    const livePlanSteps = steps.map((s, idx) => ({
+      id: s.id,
+      order: idx + 1,
+      kind: stepKinds[s.command] ?? 'note',
+      track: s.track,
+      title: s.title,
+      durationMinutes: s.durationMinutes,
+      visibility: s.visibility,
+      body: s.body,
+      objectId: s.objectId || s.encounterId,
+      sceneTemplateId: s.sceneTemplateId,
+      mapId: s.mapId,
+    }));
+    const existingPlan = effectiveSession.plan ?? model.authoring;
+    return {
+      ...effectiveSession,
+      plan: {
+        revision: persistedRevision ?? existingPlan?.revision ?? model.revision,
+        lastEdited: existingPlan?.lastEdited ?? model.lastEditedLabel,
+        estimatedMinutes: livePlanSteps.reduce(
+          (sum, s) => sum + s.durationMinutes,
+          0,
+        ),
+        readiness: checklist,
+        dependencies: existingPlan?.dependencies ?? [],
+        steps: livePlanSteps,
+        notes: notes.trim() ? [notes] : [],
+        playerFacingSummary: playerFacing,
+        attachments: attachments.map((a) => a.id),
+        defaultVisibility: visibility,
+      },
+    };
+  }, [
+    effectiveSession,
+    model.authoring,
+    model.revision,
+    model.lastEditedLabel,
+    steps,
+    persistedRevision,
+    checklist,
+    notes,
+    playerFacing,
+    attachments,
+    visibility,
+  ]);
+
+  const resolvedCampaignId = campaignId ?? effectiveBundle.campaignId;
+  const isRealCampaign = !effectiveContext.basePath.startsWith('/demo/');
+  const vttResumeHref =
+    activateState === 'activated' && isRealCampaign && resolvedCampaignId
+      ? `/campaign-home?campaignId=${encodeURIComponent(resolvedCampaignId)}${activeActivationId ? `&activationId=${encodeURIComponent(activeActivationId)}` : ''}&open=run-sheet`
+      : undefined;
+  const showLiveDiffBadge =
+    activateState === 'activated' &&
+    pinnedRevision !== undefined &&
+    latestPublishedRevision !== undefined &&
+    pinnedRevision !== latestPublishedRevision;
+
   const completedChecks = checklist.filter((item) => item.complete).length;
+  const readinessPercent =
+    checklist.length > 0 ? (completedChecks / checklist.length) * 100 : 0;
   const publishDisabled =
     publishState === 'publishing' || (publishState === 'published' && !isDirty);
   const publishLabel =
@@ -599,19 +826,21 @@ export function SessionPlan({
   }
 
   return (
-    <div className={styles.layout}>
-      <aside className={styles.library} aria-label="Campaign object library">
-        <div className={styles.libraryHeader}>
-          <div className={styles.searchWrap}>
-            <Search aria-hidden="true" size={15} />
-            <input
-              aria-label="Search campaign objects"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search objects"
-              value={search}
-            />
-            <kbd>Ctrl K</kbd>
-          </div>
+    <SectionContext.Provider value={effectiveContext}>
+      <div className={styles.layout}>
+        <aside className={styles.library} aria-label="Campaign object library">
+          <div className={styles.libraryHeader}>
+            <div className={styles.searchWrap}>
+              <Search aria-hidden="true" size={15} />
+              <input
+                aria-label="Search campaign objects"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search objects"
+                ref={librarySearchRef}
+                value={search}
+              />
+              <kbd title="Press / to focus object search">/</kbd>
+            </div>
           <div className={styles.segmented}>
             {(['campaign', 'compendium'] as const).map((tab) => (
               <button
@@ -789,22 +1018,87 @@ export function SessionPlan({
               </div>
             </div>
             <div className={styles.draftActions}>
-              <button className={styles.draftButton} type="button">
+              <span className={styles.statusBadge}>
                 {publishState === 'published' && !isDirty
                   ? `Published (rev ${model.revision})`
                   : persistedRevision !== undefined
                     ? `Draft from rev ${persistedRevision}`
-                    : 'Draft'}{' '}
-                <ChevronDown size={14} />
-              </button>
+                    : 'Draft'}
+              </span>
               <button
-                aria-label="More session actions"
-                className={styles.iconButton}
-                title="More session actions"
+                aria-controls="session-plan-inspector"
+                aria-expanded={isInspectorDrawerOpen}
+                className={styles.inspectorToggle}
+                onClick={() => setIsInspectorDrawerOpen((prev) => !prev)}
                 type="button"
               >
-                <MoreHorizontal size={17} />
+                <PanelRightOpen size={14} /> Inspector
               </button>
+              <div className={styles.moreMenuWrap} ref={moreMenuRef}>
+                <button
+                  aria-expanded={isMoreMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="More session actions"
+                  className={styles.iconButton}
+                  onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                  title="More session actions"
+                  type="button"
+                >
+                  <MoreHorizontal size={17} />
+                </button>
+                {isMoreMenuOpen && (
+                  <div
+                    aria-label="More session actions"
+                    className={styles.moreMenu}
+                    role="menu"
+                  >
+                    <button
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        setIsPreviewOpen(true);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Export Run Sheet
+                    </button>
+                    {effectiveContext.store.editable && session && (
+                      <button
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          setIsPlannerOpen(true);
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        Edit in Planner
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        setIsHistoryOpen(true);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      View History
+                    </button>
+                    {onArchiveSession && (
+                      <button
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          void onArchiveSession();
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        Archive
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
           <div className={styles.tabBar}>
@@ -1032,39 +1326,92 @@ export function SessionPlan({
               </button>
             )}
             {(publishState === 'published' ||
-              persistedRevision !== undefined) && (
-              <button
-                className={styles.mobileActivateButton}
-                disabled={
-                  activateState === 'activating' ||
-                  isDirty ||
-                  isSaving ||
-                  publishState !== 'published'
-                }
-                onClick={() =>
-                  onActivate
-                    ? onActivate(steps)
-                    : onCapability('session-plan.activate')
-                }
-                type="button"
-              >
-                {activateState === 'activated' ? (
-                  <RotateCcw size={15} />
-                ) : (
-                  <Play size={15} />
-                )}
-                {activateState === 'activating'
-                  ? 'Activating in VTT...'
-                  : activateState === 'activated'
-                    ? 'Restart run in VTT'
-                    : 'Play in VTT'}
-              </button>
-            )}
+              persistedRevision !== undefined ||
+              activateState === 'activated') &&
+              (onPublish && !canActivate ? (
+                <button
+                  className={styles.mobileDraftButton}
+                  onClick={() => void handleCopyPublishedLink()}
+                  type="button"
+                >
+                  <Link2 size={15} />
+                  {copiedPlanLink
+                    ? 'Copied plan link'
+                    : 'Copy published plan link'}
+                </button>
+              ) : (
+                <>
+                  {vttResumeHref && (
+                    <a className={styles.openTableLink} href={vttResumeHref}>
+                      <ExternalLink size={15} /> Open table and run sheet
+                    </a>
+                  )}
+                  <button
+                    className={styles.mobileActivateButton}
+                    disabled={
+                      activateState === 'activating' ||
+                      isDirty ||
+                      isSaving ||
+                      publishState !== 'published'
+                    }
+                    onClick={() =>
+                      onActivate
+                        ? onActivate(steps)
+                        : onCapability('session-plan.activate')
+                    }
+                    type="button"
+                  >
+                    {activateState === 'activated' ? (
+                      <RotateCcw size={15} />
+                    ) : (
+                      <Play size={15} />
+                    )}
+                    {activateState === 'activating'
+                      ? 'Activating in VTT...'
+                      : activateState === 'activated'
+                        ? 'Restart run in VTT'
+                        : 'Play in VTT'}
+                  </button>
+                </>
+              ))}
           </div>
+          {showLiveDiffBadge && (
+            <p className={styles.liveRevisionBadge} role="status">
+              Live r{pinnedRevision} · Published r{latestPublishedRevision}
+            </p>
+          )}
+          {copiedPlanLink && onPublish && !canActivate && (
+            <p className={styles.mobilePublishMessage} role="status">
+              Published plan link copied for the campaign owner.
+            </p>
+          )}
         </div>
       </main>
 
-      <aside className={styles.inspector} aria-label="Session details">
+      {isInspectorDrawerOpen && (
+        <div
+          aria-hidden="true"
+          className={styles.inspectorBackdrop}
+          onClick={() => setIsInspectorDrawerOpen(false)}
+        />
+      )}
+
+      <aside
+        aria-label="Session details"
+        className={`${styles.inspector} ${isInspectorDrawerOpen ? styles.inspectorOpen : ''}`}
+        id="session-plan-inspector"
+      >
+        <div className={styles.inspectorDrawerHeader}>
+          <strong>Session Details</strong>
+          <button
+            aria-label="Close inspector"
+            className={styles.iconButton}
+            onClick={() => setIsInspectorDrawerOpen(false)}
+            type="button"
+          >
+            <X size={16} />
+          </button>
+        </div>
         <div className={styles.inspectorTabs}>
           {(
             [
@@ -1200,7 +1547,7 @@ export function SessionPlan({
                 <div className={styles.progressTrack}>
                   <span
                     style={{
-                      width: `${(completedChecks / checklist.length) * 100}%`,
+                      width: `${readinessPercent}%`,
                     }}
                   />
                 </div>
@@ -1308,34 +1655,66 @@ export function SessionPlan({
             </button>
           )}
           {(publishState === 'published' ||
-            persistedRevision !== undefined) && (
-            <button
-              className={styles.activateButton}
-              disabled={
-                activateState === 'activating' ||
-                isDirty ||
-                isSaving ||
-                publishState !== 'published'
-              }
-              onClick={() =>
-                onActivate
-                  ? onActivate(steps)
-                  : onCapability('session-plan.activate')
-              }
-              type="button"
-            >
-              {activateState === 'activated' ? (
-                <RotateCcw size={15} />
-              ) : (
-                <Play size={15} />
-              )}
-              {activateState === 'activating'
-                ? 'Activating in VTT...'
-                : activateState === 'activated'
-                  ? 'Restart run in VTT'
-                  : 'Play in VTT'}
-            </button>
-          )}
+            persistedRevision !== undefined ||
+            activateState === 'activated') &&
+            (onPublish && !canActivate ? (
+              <>
+                <button
+                  className={styles.draftActionButton}
+                  onClick={() => void handleCopyPublishedLink()}
+                  type="button"
+                >
+                  <Link2 size={15} />
+                  {copiedPlanLink
+                    ? 'Copied plan link'
+                    : 'Copy published plan link'}
+                </button>
+                {copiedPlanLink && (
+                  <p className={styles.publishMessage} role="status">
+                    Published plan link copied for the campaign owner.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {showLiveDiffBadge && (
+                  <p className={styles.liveRevisionBadge} role="status">
+                    Live r{pinnedRevision} · Published r{latestPublishedRevision}
+                  </p>
+                )}
+                {vttResumeHref && (
+                  <a className={styles.openTableLink} href={vttResumeHref}>
+                    <ExternalLink size={15} /> Open table and run sheet
+                  </a>
+                )}
+                <button
+                  className={styles.activateButton}
+                  disabled={
+                    activateState === 'activating' ||
+                    isDirty ||
+                    isSaving ||
+                    publishState !== 'published'
+                  }
+                  onClick={() =>
+                    onActivate
+                      ? onActivate(steps)
+                      : onCapability('session-plan.activate')
+                  }
+                  type="button"
+                >
+                  {activateState === 'activated' ? (
+                    <RotateCcw size={15} />
+                  ) : (
+                    <Play size={15} />
+                  )}
+                  {activateState === 'activating'
+                    ? 'Activating in VTT...'
+                    : activateState === 'activated'
+                      ? 'Restart run in VTT'
+                      : 'Play in VTT'}
+                </button>
+              </>
+            ))}
         </div>
       </aside>
 
@@ -1344,7 +1723,18 @@ export function SessionPlan({
           bundle={effectiveBundle}
           isOpen={isPreviewOpen}
           onClose={() => setIsPreviewOpen(false)}
-          session={effectiveSession}
+          session={liveSession}
+        />
+      )}
+
+      {isPlannerOpen && session && (
+        <SessionPlannerModal
+          basePath={effectiveContext.basePath}
+          bundle={effectiveBundle}
+          initialSession={liveSession}
+          isOpen={isPlannerOpen}
+          onClose={() => setIsPlannerOpen(false)}
+          store={effectiveContext.store}
         />
       )}
 
@@ -1413,6 +1803,7 @@ export function SessionPlan({
         </SectionContext.Provider>
       )}
     </div>
+    </SectionContext.Provider>
   );
 }
 
@@ -1617,6 +2008,7 @@ function StepRow({
   totalMainSteps,
 }: StepRowProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionTriggerRef = useRef<(() => void) | null>(null);
   const cmdValue = toCommandSelectValue(step.command);
 
   const availableEntitiesForCmd = useMemo(() => {
@@ -1669,13 +2061,18 @@ function StepRow({
   }
 
   function handleInsertReference() {
+    if (!onEdit) return;
+    if (mentionTriggerRef.current) {
+      mentionTriggerRef.current();
+      return;
+    }
     const textarea = textareaRef.current;
-    if (!textarea || !onEdit) return;
+    if (!textarea) return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const val = step.body ?? '';
     const selectedText = val.substring(start, end);
-    const replacement = selectedText ? `@[${selectedText}]` : '@[';
+    const replacement = selectedText ? `@[${selectedText}]` : '@';
     const nextVal = val.substring(0, start) + replacement + val.substring(end);
     onEdit({ body: nextVal });
     setTimeout(() => {
@@ -1927,10 +2324,11 @@ function StepRow({
                   @ Reference
                 </button>
               </div>
-              <textarea
+              <MentionTextarea
                 aria-label="Session step notes"
                 className={styles.editorBody}
-                onChange={(event) => onEdit?.({ body: event.target.value })}
+                onChange={(nextValue) => onEdit?.({ body: nextValue })}
+                onTriggerRef={mentionTriggerRef}
                 readOnly={!onEdit}
                 ref={textareaRef}
                 value={step.body ?? ''}

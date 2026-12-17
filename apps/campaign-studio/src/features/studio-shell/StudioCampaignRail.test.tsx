@@ -181,8 +181,7 @@ describe('StudioCampaignRail', () => {
     expect(onSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('falls back to onCapability when onSettings is not provided', async () => {
-    const user = userEvent.setup();
+  it('hides Settings when onSettings is not provided (CSA-02)', () => {
     const onCapability = vi.fn();
     const context = createMockCampaignContext();
 
@@ -196,10 +195,8 @@ describe('StudioCampaignRail', () => {
       </MemoryRouter>,
     );
 
-    const settingsBtn = screen.getByRole('button', {
-      name: 'Campaign settings',
-    });
-    await user.click(settingsBtn);
-    expect(onCapability).toHaveBeenCalledWith('campaign.settings.open');
+    expect(
+      screen.queryByRole('button', { name: 'Campaign settings' }),
+    ).toBeNull();
   });
 });

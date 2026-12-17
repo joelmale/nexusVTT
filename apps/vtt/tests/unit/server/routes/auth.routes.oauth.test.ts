@@ -90,9 +90,11 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
         return (_req: unknown, _res: unknown, next: () => void) => next();
       }),
     };
+    const sessionState: Record<string, unknown> = {};
     const app: Express = express();
     app.use(express.json());
     app.use((req, _res, next) => {
+      req.session = sessionState as unknown as express.Request['session'];
       req.login = vi.fn((_user, callback) => callback(behavior.loginError ?? undefined));
       req.logout = vi.fn((callback) => callback(behavior.logoutError ?? undefined));
       req.isAuthenticated = () => behavior.authenticated;
@@ -174,6 +176,27 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
   });
 
   describe('GET /auth/discord/callback', () => {
+    it('redirects to validated internal returnTo from session on Google/Discord callbacks and ignores external targets', async () => {
+      vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
+      const { baseUrl } = await startApp();
+      await fetch(`${baseUrl}/auth/google?returnTo=%2Fcodex-dm%2Fcampaigns%2Fcamp-1%2Foverview`);
+      const googleRes = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(googleRes.status).toBe(302);
+      expect(googleRes.location).toBe(
+        'https://app.example.test/codex-dm/campaigns/camp-1/overview',
+      );
+
+      // Consumed once -> fallback to FRONTEND_URL unless explicitly set again
+      const afterConsume = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(afterConsume.location).toBe('https://app.example.test/home');
+
+      // Unsafe open redirect must be ignored
+      await fetch(`${baseUrl}/auth/discord?returnTo=%2F%2Fevil.example`);
+      const discordRes = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(discordRes.status).toBe(302);
+      expect(discordRes.location).toBe('https://app.example.test/home');
+    });
+
     it('redirects to the dashboard after a successful strategy exchange', async () => {
       vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
       const { baseUrl } = await startApp();

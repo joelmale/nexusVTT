@@ -42,6 +42,54 @@ export interface ExecuteCommandResponse {
   duplicate?: boolean;
 }
 
+function deterministicFraction(seed: string): number {
+  const digest = crypto.createHash('sha256').update(seed).digest();
+  return digest.readUInt32BE(0) / 0x100000000;
+}
+
+function rollDeterministicDie(sides: number, seed: string): number {
+  return Math.floor(deterministicFraction(seed) * sides) + 1;
+}
+
+function computeCopyHp(
+  hpPolicy: 'average' | 'roll-on-deploy' | 'fixed',
+  hitPoints: { average: number; fixed?: number; formula?: string } | undefined,
+  seed: string,
+): number {
+  const average =
+    typeof hitPoints?.average === 'number' && Number.isFinite(hitPoints.average)
+      ? Math.max(1, Math.floor(hitPoints.average))
+      : 10;
+  if (hpPolicy === 'fixed') {
+    const fixed =
+      typeof hitPoints?.fixed === 'number' && Number.isFinite(hitPoints.fixed)
+        ? Math.floor(hitPoints.fixed)
+        : average;
+    return Math.max(1, fixed);
+  }
+  if (hpPolicy === 'roll-on-deploy') {
+    const formulaMatch =
+      typeof hitPoints?.formula === 'string'
+        ? /^(\d+)d(\d+)([+-]\d+)?$/i.exec(hitPoints.formula.trim())
+        : null;
+    if (formulaMatch) {
+      const count = Math.min(100, Math.max(1, Number(formulaMatch[1])));
+      const sides = Math.min(100, Math.max(1, Number(formulaMatch[2])));
+      const mod = formulaMatch[3] ? Number(formulaMatch[3]) : 0;
+      let total = mod;
+      for (let d = 0; d < count; d++) {
+        total += rollDeterministicDie(sides, `${seed}:d${d}`);
+      }
+      return Math.max(1, total);
+    }
+    const rolled = Math.round(
+      average * (0.75 + deterministicFraction(`${seed}:hp`) * 0.5),
+    );
+    return Math.max(1, rolled);
+  }
+  return average;
+}
+
 export class DomainCommandService {
   constructor(private readonly db: DatabaseService) {}
 
@@ -744,11 +792,23 @@ export class DomainCommandService {
     interface TemplateData {
       groups?: TemplateGroup[];
       ruleset?: unknown;
+      hpPolicy?: 'average' | 'roll-on-deploy' | 'fixed';
+      hitPoints?: { policy?: 'average' | 'roll-on-deploy' | 'fixed' };
+      initiativePolicy?: 'individual' | 'group' | 'manual';
+      metadata?: {
+        hpPolicy?: 'average' | 'roll-on-deploy' | 'fixed';
+        initiativePolicy?: 'individual' | 'group' | 'manual';
+      };
     }
 
     interface MonsterStatBlock {
       name?: string;
-      hitPoints?: { average: number };
+      hitPoints?: {
+        average: number;
+        policy?: 'average' | 'roll-on-deploy' | 'fixed';
+        fixed?: number;
+        formula?: string;
+      };
       armorClass?: Array<{ value: number }>;
       speed?: { walk?: number };
       abilities?: Record<string, { score: number; modifier: number }>;
@@ -792,13 +852,17 @@ export class DomainCommandService {
     const participants: Array<{
       actorId: string;
       initiativeRoll: number;
+      manualInitiative?: boolean;
       hasActedThisRound: boolean;
       reactionUsed: boolean;
     }> = [];
 
+    const explicitInitiativePolicy =
+      templateData.initiativePolicy ?? templateData.metadata?.initiativePolicy;
+
     // 2. Iterate groups and spawn individual, isolated campaign_actors for multi-copy monster tracking
     let globalIndex = 0;
-    for (const group of groups) {
+    for (const [groupIndex, group] of groups.entries()) {
       let monsterStatBlock: MonsterStatBlock | null = null;
 
       if (group.monsterRef?.id) {
@@ -831,12 +895,48 @@ export class DomainCommandService {
           'A pinned monster revision is unavailable. Restore it before deployment.',
         );
       const baseName = group.customName || monsterStatBlock.name || 'Creature';
-      const hp = monsterStatBlock?.hitPoints?.average ?? 10;
+      const hpPolicy =
+        monsterStatBlock.hitPoints?.policy ??
+        templateData.hpPolicy ??
+        templateData.hitPoints?.policy ??
+        templateData.metadata?.hpPolicy ??
+        'average';
+      const dexMod =
+        monsterStatBlock.abilities?.dex?.modifier ??
+        monsterStatBlock.abilities?.DEX?.modifier ??
+        0;
+      const groupInitiative =
+        explicitInitiativePolicy === 'group'
+          ? Math.max(
+              1,
+              rollDeterministicDie(
+                20,
+                `${command.commandId}:grp-init:${groupIndex}`,
+              ) + dexMod,
+            )
+          : undefined;
 
       for (let i = 0; i < group.count; i++) {
         globalIndex++;
         const actorId = crypto.randomUUID();
         const actorName = group.count > 1 ? `${baseName} #${i + 1}` : baseName;
+        const hp = computeCopyHp(
+          hpPolicy,
+          monsterStatBlock.hitPoints,
+          `${command.commandId}:${groupIndex}:${i}`,
+        );
+        const initiativeRoll =
+          explicitInitiativePolicy === 'group'
+            ? groupInitiative!
+            : explicitInitiativePolicy === 'individual'
+              ? Math.max(
+                  1,
+                  rollDeterministicDie(
+                    20,
+                    `${command.commandId}:init:${groupIndex}:${i}`,
+                  ) + dexMod,
+                )
+              : 0;
         const relativeX =
           group.relativePlacements?.[i]?.x ?? (globalIndex - 1) * 50;
         const relativeY = group.relativePlacements?.[i]?.y ?? 0;
@@ -879,7 +979,10 @@ export class DomainCommandService {
         spawnedActorIds.push(actorId);
         participants.push({
           actorId,
-          initiativeRoll: 0,
+          initiativeRoll,
+          ...(explicitInitiativePolicy === 'manual'
+            ? { manualInitiative: true }
+            : {}),
           hasActedThisRound: false,
           reactionUsed: false,
         });
@@ -945,18 +1048,21 @@ export class DomainCommandService {
       throw new Error(`Encounter run not found: ${payload.encounterRunId}`);
     }
 
-    // Assign initiative to participants
+    // Assign initiative to participants unless manual initiative was configured
     const rawParticipants =
       (run.participants as Array<{
         actorId: string;
         initiativeRoll?: number;
+        manualInitiative?: boolean;
       }>) || [];
 
     const participants = rawParticipants.map((p) => {
       const roll =
         p.initiativeRoll && p.initiativeRoll > 0
           ? p.initiativeRoll
-          : rollDie(20);
+          : p.manualInitiative
+            ? 0
+            : rollDie(20);
       return {
         ...p,
         initiativeRoll: roll,
