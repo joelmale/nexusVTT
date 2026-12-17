@@ -10,6 +10,21 @@ import {
 } from './support/stack';
 import type { SessionPlan } from '@nexus/game-contracts';
 
+test('signed-out Studio demo opens and reloads beside its static map', async ({
+  page,
+}) => {
+  const root = '/codex-dm/demo/ashes-of-veyra/';
+  const response = await page.goto(root);
+  expect(response?.status()).toBe(200);
+  await expect(page).toHaveURL(/ashes-of-veyra\/overview$/);
+  await page.reload();
+  await expect(
+    page.getByText('Next Session', { exact: true }).first(),
+  ).toBeVisible();
+  const map = await page.request.get(root + 'glass-harbor-map.png');
+  expect(map.headers()['content-type']).toBe('image/png');
+});
+
 test('Studio publishes linked map, handout and encounter and runs their real VTT actions', async ({
   browser,
   page,
@@ -19,6 +34,8 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
   test.skip(!hasManagedSmokeStack(), 'Requires disposable production stack.');
   test.setTimeout(180_000);
   const identity = await createTestIdentity(context);
+  const coContext = await browser.newContext();
+  const coDM = await createTestIdentity(coContext);
   const playerContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     isMobile: true,
@@ -189,13 +206,19 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
       .getByRole('button', { name: 'Save & Open Run Sheet', exact: true })
       .click();
     await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]{36}\/plan$/);
-    await page.reload();
-    const publishedResponse = page.waitForResponse(
+    const invite = await context.request.post(
+      `/api/campaigns/${campaignId}/members`,
+      { data: { email: coDM.email } },
+    );
+    expect(invite.ok(), await invite.text()).toBe(true);
+    const publisher = await coContext.newPage();
+    await publisher.goto(page.url());
+    const publishedResponse = publisher.waitForResponse(
       (response) =>
         response.url().endsWith('/publish') &&
         response.request().method() === 'POST',
     );
-    await page
+    await publisher
       .getByRole('button', { name: 'Publish plan', exact: true })
       .click();
     const published = await publishedResponse;
@@ -208,6 +231,7 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
         'share-handout',
       ]),
     );
+    await page.reload();
     await page
       .getByRole('button', { name: 'Play in VTT', exact: true })
       .click();
@@ -294,6 +318,36 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
       2,
     );
     await expand('share-handout');
+    const handout = result.plan.steps.find(
+      (step) => step.type === 'share-handout',
+    );
+    if (!handout) throw new Error('The published handout is missing.');
+    const denied = await coContext.request.post(
+      `/api/campaigns/${campaignId}/commands`,
+      {
+        headers: { 'x-room-id': roomCode },
+        data: {
+          commandId: randomUUID(),
+          protocolVersion: '1.0',
+          campaignId,
+          issuerUserId: coDM.userId,
+          timestamp: new Date().toISOString(),
+          expectedActorVersions: {},
+          payload: {
+            type: 'RevealHandout',
+            assetRef: handout.assetRef,
+            title: handout.title,
+            stepId: handout.id,
+          },
+        },
+      },
+    );
+    expect(denied.status()).toBe(403);
+    await expect(
+      playerPage
+        .getByRole('dialog')
+        .filter({ hasText: 'Two crates arrive at dawn.' }),
+    ).toHaveCount(0);
     await panel
       .getByRole('button', { name: 'Reveal Handout', exact: true })
       .click();
@@ -332,6 +386,8 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
     expect(diagnostics.pageErrors).toEqual([]);
   } finally {
     await playerContext.close();
+    await coContext.close();
+    await coDM.dispose();
     await identity.dispose();
   }
 });

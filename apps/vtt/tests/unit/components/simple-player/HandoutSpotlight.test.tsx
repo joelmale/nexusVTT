@@ -8,12 +8,10 @@ describe('HandoutSpotlight', () => {
   it('displays a published text handout as text, preserving markup literally', async () => {
     vi.stubGlobal(
       'fetch',
-      vi
-        .fn()
-        .mockResolvedValue({
-          ok: true,
-          text: async () => 'Meet at dawn. <script>literal text</script>',
-        }),
+      vi.fn().mockResolvedValue({
+        ok: true,
+        text: async () => 'Meet at dawn. <script>literal text</script>',
+      }),
     );
     render(
       <HandoutSpotlight
@@ -31,6 +29,25 @@ describe('HandoutSpotlight', () => {
     ).toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
   });
+  it('uses the reviewed text without fetching a separate copy', () => {
+    const fetchAsset = vi.fn();
+    vi.stubGlobal('fetch', fetchAsset);
+    render(
+      <HandoutSpotlight
+        handout={{
+          id: 'ledger',
+          title: 'Ledger',
+          publicText: '<b>Two crates</b>',
+          url: '/ledger.txt',
+          revealedAt: 0,
+        }}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByText('<b>Two crates</b>')).toBeInTheDocument();
+    expect(fetchAsset).not.toHaveBeenCalled();
+  });
+
   it('shows the handout image full-screen and dismisses', () => {
     const onDismiss = vi.fn();
     render(
