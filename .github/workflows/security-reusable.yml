@@ -189,15 +189,15 @@ jobs:
         if: inputs.prebuilt_tag_prefix == ''
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
-      - name: Weekly package refresh key
+      - name: Daily package refresh key
         if: inputs.prebuilt_tag_prefix == ''
         id: apk-refresh
         shell: bash
-        # Keys the Dockerfiles' apk layers to the calendar week so the registry
-        # build cache cannot pin packages that have since been fixed. Delivery
-        # and the CI scan compute the same value, so the scan still reads the
-        # cache Delivery writes within a week.
-        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+        # Keys the Dockerfiles' apk layers to the UTC day so the registry
+        # build cache cannot keep shipping packages fixed earlier in the week.
+        # Delivery and the CI scan compute the same value, so the scan still
+        # reads the cache Delivery writes on the same day.
+        run: echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
       - name: Build one scanner image
         if: inputs.prebuilt_tag_prefix == ''
@@ -219,7 +219,7 @@ jobs:
           build-args: |
             VERSION=security-${{ inputs.source_sha }}
             COMMIT_SHA=${{ inputs.source_sha }}
-            APK_REFRESH=${{ steps.apk-refresh.outputs.week }}
+            APK_REFRESH=${{ steps.apk-refresh.outputs.day }}
 
       - name: Validate prebuilt tag prefix
         if: inputs.prebuilt_tag_prefix != ''
