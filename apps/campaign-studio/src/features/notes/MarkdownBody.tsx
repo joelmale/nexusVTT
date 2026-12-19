@@ -29,9 +29,19 @@ function renderInline(
   return renderFormatting(text, keyPrefix);
 }
 
+function isSafeImageSrc(url: string): boolean {
+  const trimmed = url.trim();
+  return (
+    trimmed.startsWith('/') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  );
+}
+
 function renderFormatting(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];
-  const pattern = /(\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g;
+  const pattern =
+    /(!\[([^\]\n]*)\]\(([^)\s]+)\)|\*\*[^*]+\*\*|\*[^*\s][^*]*\*|`[^`]+`)/g;
   let last = 0;
   let index = 0;
   for (const match of text.matchAll(pattern)) {
@@ -39,7 +49,22 @@ function renderFormatting(text: string, keyPrefix: string): ReactNode[] {
     if (start > last) nodes.push(text.slice(last, start));
     const token = match[0];
     const key = `${keyPrefix}-${index++}`;
-    if (token.startsWith('**')) {
+    if (token.startsWith('![')) {
+      const alt = match[2] ?? '';
+      const src = match[3] ?? '';
+      if (isSafeImageSrc(src)) {
+        nodes.push(
+          <img
+            alt={alt}
+            key={key}
+            src={src}
+            style={{ maxWidth: '100%', borderRadius: '6px' }}
+          />,
+        );
+      } else {
+        nodes.push(token);
+      }
+    } else if (token.startsWith('**')) {
       nodes.push(<strong key={key}>{token.slice(2, -2)}</strong>);
     } else if (token.startsWith('`')) {
       nodes.push(<code key={key}>{token.slice(1, -1)}</code>);

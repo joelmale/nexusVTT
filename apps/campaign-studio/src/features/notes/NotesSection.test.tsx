@@ -336,4 +336,25 @@ describe('NotesSection real campaign', () => {
     );
     expect(screen.getByLabelText('Kaelen Stormwind')).toBeVisible();
   });
+
+  it('reorders notes with Move up/down controls and surfaces reorder errors', async () => {
+    const reorderNotes = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: 'Reorder conflict' });
+    const { user } = renderInSection(ROUTED, {
+      path: NOTES,
+      store: { bundle: editableBundle(), editable: true, reorderNotes },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Move Note b up' }));
+    await waitFor(() =>
+      expect(reorderNotes).toHaveBeenCalledWith(['b', 'a', 'c']),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Move Note a down' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Reorder conflict',
+    );
+  });
 });

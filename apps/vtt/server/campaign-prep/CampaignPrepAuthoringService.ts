@@ -2,6 +2,7 @@ import {
   campaignEntrySchema,
   campaignMapSchema,
   campaignObjectRefKey,
+  encounterTemplateDataSchema,
   sceneTemplateSchema,
   sessionPlanSchema,
   type CampaignEntry,
@@ -116,6 +117,48 @@ function parsePayload(
       'published-payload',
       'Authoring writes may only save draft session plans',
     );
+  }
+  if (
+    kind === 'encounter' &&
+    'content' in parsed.data &&
+    parsed.data.content.format === 'lexical'
+  ) {
+    const value = parsed.data.content.value;
+    if (
+      typeof value === 'object' &&
+      value !== null &&
+      !Array.isArray(value) &&
+      'nexusStudio' in value
+    ) {
+      const studio = (value as Record<string, unknown>).nexusStudio;
+      if (
+        typeof studio === 'object' &&
+        studio !== null &&
+        !Array.isArray(studio) &&
+        'fields' in studio
+      ) {
+        const fields = (studio as Record<string, unknown>).fields;
+        if (fields !== undefined && fields !== null) {
+          const fieldsParsed = encounterTemplateDataSchema.safeParse(fields);
+          if (!fieldsParsed.success) {
+            throw new CampaignPrepAuthoringError(
+              'invalid-payload',
+              'Encounter nexusStudio.fields failed contract validation',
+              fieldsParsed.error.issues.map((issue) => ({
+                message: issue.message,
+                path: [
+                  'content',
+                  'value',
+                  'nexusStudio',
+                  'fields',
+                  ...issue.path,
+                ].join('.'),
+              })),
+            );
+          }
+        }
+      }
+    }
   }
   return parsed.data;
 }

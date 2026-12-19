@@ -8,6 +8,7 @@ import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
 
 import type { InboxNote } from '@/demo/fixture-registry';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { EntityLink } from '@/features/section-shell/EntityLink';
 import { MentionText } from '@/features/mentions/MentionText';
 import {
@@ -15,6 +16,7 @@ import {
   type FilterFacet,
 } from '@/features/section-shell/FilterBar';
 import { useSectionBundle } from '@/features/section-shell/SectionContext';
+import { showUndoToast } from '@/features/section-shell/undoToast';
 import { useSectionQuery } from '@/features/section-shell/useSectionQuery';
 
 import {
@@ -49,6 +51,8 @@ export function InboxPane({ className }: InboxPaneProps) {
     noteId: string;
     message: string;
   } | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<InboxNote | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const rawNotes = bundle.inboxNotes ?? [];
   const stats = computeInboxStats(rawNotes);
@@ -192,9 +196,44 @@ export function InboxPane({ className }: InboxPaneProps) {
     }
   }
 
-  const handleDelete = async (noteId: string) => {
-    if (!store.editable) return;
-    await store.removeItem('inbox-note', noteId);
+  const confirmDelete = async () => {
+    if (!store.editable || !pendingDelete) return;
+    const target = pendingDelete;
+    setDeleting(true);
+    setTriageError(null);
+    try {
+      const result = await store.removeItem('inbox-note', target.id);
+      if (!result.ok) {
+        setTriageError({
+          noteId: target.id,
+          message: result.error ?? 'Failed to delete inbox note.',
+        });
+        return;
+      }
+      setPendingDelete(null);
+      const preview =
+        target.text.length > 40 ? `${target.text.slice(0, 40)}…` : target.text;
+      if (store.restoreItem) {
+        const restore = store.restoreItem;
+        showUndoToast({
+          message: `Deleted note "${preview}"`,
+          onUndo: async () => {
+            const restored = await restore('inbox-note', target.id);
+            return restored.ok ? undefined : restored.error || 'Restore failed';
+          },
+        });
+      }
+    } catch (error) {
+      setTriageError({
+        noteId: target.id,
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Failed to delete inbox note.',
+      });
+    } finally {
+      setDeleting(false);
+    }
   };
 
   return (
@@ -401,8 +440,8 @@ export function InboxPane({ className }: InboxPaneProps) {
                     <button
                       aria-label="Delete note"
                       className={styles.deleteBtn}
-                      disabled={isBusy}
-                      onClick={() => void handleDelete(note.id)}
+                      disabled={isBusy || deleting}
+                      onClick={() => setPendingDelete(note)}
                       title="Delete note"
                       type="button"
                     >
@@ -422,6 +461,22 @@ export function InboxPane({ className }: InboxPaneProps) {
           onClose={() => setQuickCaptureOpen(false)}
         />
       ) : null}
+
+      <ConfirmDialog
+        busy={deleting}
+        confirmLabel="Delete note"
+        description={
+          pendingDelete
+            ? `Remove "${pendingDelete.text.slice(0, 80)}" from your inbox? You can undo this right after deleting.`
+            : ''
+        }
+        onCancel={() => {
+          if (!deleting) setPendingDelete(null);
+        }}
+        onConfirm={() => void confirmDelete()}
+        open={pendingDelete !== null}
+        title="Delete inbox note?"
+      />
     </div>
   );
 }

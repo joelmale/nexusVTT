@@ -185,6 +185,75 @@ describe('CampaignPrepAuthoringService', () => {
     );
   });
 
+  it('validates encounter nexusStudio.fields when present and accepts 2014 difficulty labels (CSA-62)', async () => {
+    const repo = repository();
+    repo.createObject.mockResolvedValue({ object: {}, revision: {} });
+    const service = new CampaignPrepAuthoringService(repo);
+    const valid = {
+      ...note(),
+      kind: 'encounter' as const,
+      title: 'Pier Ambush',
+      content: {
+        format: 'lexical' as const,
+        schemaVersion: 1 as const,
+        value: {
+          root: { type: 'root', children: [] },
+          nexusStudio: {
+            v: 1,
+            fields: {
+              difficulty: 'easy',
+              hpPolicy: 'roll-on-deploy',
+              initiativePolicy: 'group',
+              composition: [{ name: 'Goblin', count: 2, faction: 'hostile' }],
+            },
+          },
+        },
+      },
+    };
+    await expect(
+      service.create({
+        campaignId: IDS.campaign,
+        kind: 'encounter',
+        data: valid,
+        principalId: PRINCIPAL_ID,
+        requestId: REQUEST_ID,
+      }),
+    ).resolves.toBeDefined();
+
+    const invalid = {
+      ...valid,
+      content: {
+        ...valid.content,
+        value: {
+          ...valid.content.value,
+          nexusStudio: {
+            v: 1,
+            fields: {
+              hpPolicy: 'bogus-policy',
+              composition: [{ name: 'Goblin', count: -1 }],
+            },
+          },
+        },
+      },
+    };
+    await expect(
+      service.create({
+        campaignId: IDS.campaign,
+        kind: 'encounter',
+        data: invalid,
+        principalId: PRINCIPAL_ID,
+        requestId: REQUEST_ID,
+      }),
+    ).rejects.toMatchObject({
+      code: 'invalid-payload',
+      issues: expect.arrayContaining([
+        expect.objectContaining({
+          path: 'content.value.nexusStudio.fields.hpPolicy',
+        }),
+      ]),
+    });
+  });
+
   it('rejects a new-kind payload whose entry kind does not match', async () => {
     const service = new CampaignPrepAuthoringService(repository());
     await expect(

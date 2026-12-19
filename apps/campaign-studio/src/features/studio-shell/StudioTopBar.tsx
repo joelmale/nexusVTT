@@ -28,7 +28,6 @@ interface StudioTopBarProps {
   onOpenNavigation?: () => void;
   menuButtonRef?: RefObject<HTMLButtonElement | null>;
   onRelationshipWeb?: () => void;
-  onProfile?: () => void;
 }
 
 export function StudioTopBar({
@@ -41,7 +40,6 @@ export function StudioTopBar({
   onOpenNavigation,
   menuButtonRef,
   onRelationshipWeb,
-  onProfile,
 }: StudioTopBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -68,14 +66,6 @@ export function StudioTopBar({
   function restoreCampaignRail() {
     onRestoreNavigation?.();
     navigate(overviewPath);
-  }
-
-  function handleProfileClick() {
-    if (onProfile) {
-      onProfile();
-    } else {
-      window.location.assign('/');
-    }
   }
 
   return (
@@ -186,15 +176,6 @@ export function StudioTopBar({
         >
           VTT Home
         </a>
-        <button
-          aria-label="Return to Nexus VTT"
-          className={styles.avatar}
-          onClick={handleProfileClick}
-          title="Return to Nexus VTT"
-          type="button"
-        >
-          NV
-        </button>
       </div>
     </header>
   );

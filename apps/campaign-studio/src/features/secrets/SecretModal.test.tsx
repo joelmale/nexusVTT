@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -148,5 +148,47 @@ describe('SecretModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes on Escape and resets entity selection when reopened', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const { rerender } = renderInSection(
+      <SecretModal
+        bundle={bundle}
+        isOpen={true}
+        onClose={onClose}
+        onSave={vi.fn()}
+      />,
+      {
+        path: '/demo/ashes-of-veyra/notes',
+        store: { bundle, editable: true },
+      },
+    );
+
+    const kindSelect = screen.getByLabelText('Attachment entity kind');
+    await user.selectOptions(kindSelect, 'location');
+    expect(kindSelect).toHaveValue('location');
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SecretModal
+        bundle={bundle}
+        isOpen={false}
+        onClose={onClose}
+        onSave={vi.fn()}
+      />,
+    );
+    rerender(
+      <SecretModal
+        bundle={bundle}
+        isOpen={true}
+        onClose={onClose}
+        onSave={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('Attachment entity kind')).toHaveValue('npc');
   });
 });

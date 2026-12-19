@@ -158,12 +158,14 @@ describe('MapPickerModal', () => {
     await user.click(screen.getByText('10. DoS2 - Fort Joy Docks'));
     await user.click(screen.getByRole('button', { name: 'Create Map' }));
 
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: '10. DoS2 - Fort Joy Docks',
-        imagePath: '/assets/defaults/base_maps/10. DoS2 - Fort Joy Docks.webp',
-        imageAssetRef: { target: 'asset', assetId: 'default-map-1' },
-      }),
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '10. DoS2 - Fort Joy Docks',
+          imagePath: '/assets/defaults/base_maps/10. DoS2 - Fort Joy Docks.webp',
+          imageAssetRef: { target: 'asset', assetId: 'default-map-1' },
+        }),
+      ),
     );
   });
 
@@ -193,16 +195,18 @@ describe('MapPickerModal', () => {
 
     await user.click(screen.getByRole('button', { name: 'Create Map' }));
 
-    expect(onSubmit).toHaveBeenCalledWith({
-      title: 'Underground Crossroads',
-      description: 'A treacherous intersection of tunnels',
-      imagePath: '/demo/ashes-of-veyra/glass-harbor-map.png',
-      imageAssetRef: {
-        target: 'asset',
-        assetId: 'library:glass-harbor',
-      },
-      dimensions: { width: 1920, height: 1080 },
-    });
+    await waitFor(() =>
+      expect(onSubmit).toHaveBeenCalledWith({
+        title: 'Underground Crossroads',
+        description: 'A treacherous intersection of tunnels',
+        imagePath: '/demo/ashes-of-veyra/glass-harbor-map.png',
+        imageAssetRef: {
+          target: 'asset',
+          assetId: 'library:glass-harbor',
+        },
+        dimensions: { width: 1920, height: 1080 },
+      }),
+    );
   });
 
   it('switches to Upload Map tab, handles file selection, and submits uploaded map', async () => {

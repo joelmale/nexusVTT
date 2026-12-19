@@ -394,4 +394,48 @@ describe('MapPreparation', () => {
     expect(screen.queryByTestId('map-grid-overlay')).toBeNull();
     expect(screen.queryByTestId('map-fog-overlay')).toBeNull();
   });
+
+  it('reassigns pins on layer delete, supports pin layer checkboxes, keyboard pin placement, and Escape drawer close (CSA-38)', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const multiLayerModel: MapPreparationViewModel = {
+      ...model,
+      layers: [
+        { id: 'locations', label: 'Locations', visible: true },
+        { id: 'hazards', label: 'Hazards', visible: true },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <MapPreparation model={multiLayerModel} onCapability={vi.fn()} onSave={onSave} />
+      </MemoryRouter>,
+    );
+
+    // Assign pin to Hazards layer
+    const hazardsCb = screen.getByLabelText('Assign pin to layer Hazards');
+    await user.click(hazardsCb);
+    expect(hazardsCb).toBeChecked();
+
+    // Delete Locations layer -> pin stays visible via Hazards (or fallback if only layer)
+    await user.click(screen.getByRole('button', { name: 'Delete layer Locations' }));
+    expect(
+      screen.getByRole('button', { name: 'Select Old Customs House' }),
+    ).toBeInTheDocument();
+
+    // Keyboard pin placement in add-pin mode
+    await user.click(screen.getByRole('button', { name: /add pin/i }));
+    const canvas = screen.getByLabelText(/press Enter or Space to place a pin/i);
+    canvas.focus();
+    await user.keyboard('{Enter}');
+    expect(
+      screen.getByRole('button', { name: 'Select Pin 3' }),
+    ).toBeInTheDocument();
+
+    // Open Details drawer and close with Escape
+    const detailsToggle = screen.getByRole('button', { name: 'Details' });
+    await user.click(detailsToggle);
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'false');
+  });
 });

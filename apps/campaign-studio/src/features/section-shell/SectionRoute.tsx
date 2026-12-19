@@ -182,6 +182,16 @@ function CampaignSection({ title, children }: SectionRouteProps) {
     >
       <SectionContext.Provider value={context}>
         {isPlayerView && <PlayerViewBanner />}
+        {context.store.status === 'error' && (
+          <div role="alert" style={{ padding: '8px 16px', display: 'flex', gap: '12px', alignItems: 'center' }}>
+            <span>
+              {context.store.error || 'Could not refresh campaign data.'}
+            </span>
+            <button onClick={() => void context.store.reload()} type="button">
+              Retry
+            </button>
+          </div>
+        )}
         {missingTarget && (
           <p role="status">This record is archived or unavailable.</p>
         )}

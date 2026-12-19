@@ -17,7 +17,6 @@ interface StudioFrameProps {
   onSettings?: () => void;
   onTheme?: () => void;
   onRelationshipWeb?: () => void;
-  onProfile?: () => void;
   onCapability: (capabilityId: CapabilityId) => void;
 }
 
@@ -32,7 +31,6 @@ export function StudioFrame({
   onSettings,
   onTheme,
   onRelationshipWeb,
-  onProfile,
   onCapability,
 }: StudioFrameProps) {
   const { expandCampaignRail, isCampaignRailExpanded } = useStudioNavigation();
@@ -103,7 +101,6 @@ export function StudioFrame({
       contextLabel={contextLabel}
       menuButtonRef={menuButtonRef}
       onOpenNavigation={() => setNavDrawerOpen(true)}
-      onProfile={onProfile}
       onQuickCapture={onQuickCapture}
       onRelationshipWeb={onRelationshipWeb}
       onRestoreNavigation={expandCampaignRail}

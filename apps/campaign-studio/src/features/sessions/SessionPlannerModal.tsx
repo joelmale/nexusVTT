@@ -37,7 +37,6 @@ export interface SessionPlannerModalProps {
   store: BundleStore;
   basePath: string;
   initialSession?: CampaignSession;
-  onSessionSaved?: (session: CampaignSession, openRunSheet: boolean) => void;
 }
 
 type TabKey = 'basics' | 'hub' | 'spine' | 'prep';
@@ -49,7 +48,6 @@ export function SessionPlannerModal({
   store,
   basePath,
   initialSession,
-  onSessionSaved,
 }: SessionPlannerModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const newSessionIdRef = useRef(crypto.randomUUID());
@@ -596,7 +594,6 @@ export function SessionPlannerModal({
         sessionId = res.id;
       }
 
-      onSessionSaved?.({ ...sessionData, id: sessionId }, openRunSheet);
       onClose();
 
       if (openRunSheet) {

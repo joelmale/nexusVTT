@@ -1022,7 +1022,7 @@ function persistedFields(
   if (kind === 'handout' || kind === 'handout-folder') {
     const keep =
       kind === 'handout'
-        ? ['body', 'folderId', 'order', 'audience']
+        ? ['body', 'summary', 'folderId', 'order', 'audience']
         : ['order'];
     for (const key of keep) {
       if (entity[key] !== undefined) fields[key] = entity[key];
@@ -1299,12 +1299,17 @@ function lifecycleOf(summary: CampaignSummary): CampaignLifecycle {
 }
 
 interface Extras {
-  sceneTemplates: { id: string; title: string }[];
+  sceneTemplates: {
+    id: string;
+    title: string;
+    backgroundAssetRef?: { target: 'asset'; assetId: string };
+  }[];
   maps: { id: string; title: string }[];
   plans: {
     id: string;
     title: string;
     status: string;
+    revision?: number;
     data?: ContractSessionPlan;
   }[];
 }
@@ -1879,9 +1884,9 @@ export function createServerBundleStore(
   }
 
   async function load(): Promise<CampaignFixtureBundle> {
-    const [list, fetchedPins] = await Promise.all([
+    const [list, pinsRes] = await Promise.all([
       http(objectsPath(campaign.id)),
-      fetchPinnedObjectIds(campaign.id).catch(() => [] as string[]),
+      http(`/api/campaigns/${encodeURIComponent(campaign.id)}/prep/pins`),
     ]);
     if (!list.ok) throw new Error(list.error ?? 'Failed to load campaign.');
     const live = asListItems(list.body).filter(
@@ -1889,8 +1894,13 @@ export function createServerBundleStore(
     );
 
     items.clear();
-    removed.clear();
-    pinnedIds = new Set(fetchedPins);
+    if (
+      pinsRes.ok &&
+      isRecord(pinsRes.body) &&
+      Array.isArray(pinsRes.body.pinnedObjectIds)
+    ) {
+      pinnedIds = new Set(pinsRes.body.pinnedObjectIds as string[]);
+    }
     extras = {
       sceneTemplates: live
         .filter((item) => item.kind === 'scene-template')
@@ -1904,11 +1914,31 @@ export function createServerBundleStore(
           id: item.id,
           title: item.title,
           status: item.status,
+          revision: item.currentRevision,
         })),
     };
 
-    await Promise.all(
-      extras.plans.map(async (plan) => {
+    await Promise.all([
+      ...extras.sceneTemplates.map(async (tpl) => {
+        const detail = await http(`${objectsPath(campaign.id)}/${tpl.id}`);
+        if (
+          !detail.ok ||
+          !isRecord(detail.body) ||
+          !isRecord(detail.body.revision) ||
+          !isRecord(detail.body.revision.data)
+        ) {
+          return;
+        }
+        const bg = detail.body.revision.data.backgroundAssetRef;
+        if (
+          isRecord(bg) &&
+          bg.target === 'asset' &&
+          typeof bg.assetId === 'string'
+        ) {
+          tpl.backgroundAssetRef = { target: 'asset', assetId: bg.assetId };
+        }
+      }),
+      ...extras.plans.map(async (plan) => {
         const detail = await http(`${objectsPath(campaign.id)}/${plan.id}`);
         if (
           !detail.ok ||
@@ -1918,8 +1948,11 @@ export function createServerBundleStore(
           return;
         const parsed = sessionPlanSchema.safeParse(detail.body.revision.data);
         if (parsed.success) plan.data = parsed.data;
+        if (typeof detail.body.revision.revision === 'number') {
+          plan.revision = detail.body.revision.revision;
+        }
       }),
-    );
+    ]);
 
     const editable = live.filter((item) => EDITABLE_KINDS.includes(item.kind));
     const loaded = await mapPool(editable, LOAD_CONCURRENCY, async (item) => {
@@ -1949,6 +1982,9 @@ export function createServerBundleStore(
         updatedAt: str(data.updatedAt) || createdAt,
         status: item.status,
       });
+    }
+    for (const id of items.keys()) {
+      removed.delete(id);
     }
     return publish();
   }
@@ -2167,6 +2203,21 @@ export function createServerBundleStore(
   ): Promise<SaveResult> {
     const tracked = items.get(id);
     if (!tracked || tracked.kind !== kind) {
+      if (kind === 'session') {
+        const orphanIndex = extras.plans.findIndex((p) => p.id === id);
+        if (orphanIndex >= 0) {
+          const orphan = extras.plans[orphanIndex]!;
+          const result = await setStatus(
+            'archive',
+            orphan.id,
+            orphan.revision ?? 1,
+          );
+          if (!result.ok) return result;
+          extras.plans.splice(orphanIndex, 1);
+          publish();
+          return { ok: true };
+        }
+      }
       return { ok: false, error: 'not-found' };
     }
     // Optimistic: drop it from the bundle, put it back if the server says no.

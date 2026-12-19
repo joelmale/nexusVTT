@@ -1318,38 +1318,6 @@
   color: var(--studio-text-muted);
 }
 
-/* ── Chat Prep Experimental Tab ── */
-.chatPrepPane {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 10px 0;
-}
-
-.experimentalBadge {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  background: var(--studio-warning-soft);
-  color: var(--studio-warning);
-  border-radius: 4px;
-  font-size: 10px;
-  font-weight: 700;
-  padding: 3px 8px;
-  width: fit-content;
-}
-
-.betaBadge {
-  background: var(--studio-warning-soft);
-  color: var(--studio-warning);
-  border-radius: 3px;
-  font-size: 9px;
-  font-weight: 700;
-  margin-left: 5px;
-  padding: 1px 4px;
-  text-transform: uppercase;
-}
-
 /* ── Attachments Workspace ── */
 .attachmentsWorkspace {
   display: flex;

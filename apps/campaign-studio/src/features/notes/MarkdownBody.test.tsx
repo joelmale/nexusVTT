@@ -42,4 +42,15 @@ describe('MarkdownBody', () => {
     const link = screen.getByRole('link', { name: 'Gundren' });
     expect(link).toHaveAttribute('href', '/entities/npc-1');
   });
+
+  it('renders safe inline images and leaves unsafe schemes as literal text', () => {
+    const markdown =
+      '![Harbor](/users/u1/harbor.png)\n\n![Bad](javascript:alert(1))';
+    render(<MarkdownBody source={markdown} />);
+
+    const img = screen.getByRole('img', { name: 'Harbor' });
+    expect(img).toHaveAttribute('src', '/users/u1/harbor.png');
+    expect(screen.queryByRole('img', { name: 'Bad' })).toBeNull();
+    expect(screen.getByText('![Bad](javascript:alert(1))')).toBeInTheDocument();
+  });
 });
