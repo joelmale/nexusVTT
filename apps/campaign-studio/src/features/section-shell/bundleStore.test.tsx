@@ -15,7 +15,6 @@ import {
 } from './bundleStore';
 import { ServerBackendContext } from './ServerBackendContext';
 import { loadServerBundleBackend } from './serverStoreAdapter';
-import { loadServerBundleBackend as loadStubBackend } from './serverStoreStub';
 import { TEST_CAMPAIGN } from './testUtils';
 import { FOCUS_REFRESH_INTERVAL_MS, useBundleStore } from './useBundleStore';
 
@@ -42,9 +41,8 @@ describe('read-only store', () => {
   });
 });
 
-describe('serverStoreAdapter and serverStoreStub', () => {
-  it('re-exports loadServerBundleBackend and wraps createServerBundleStore with togglePin', async () => {
-    expect(loadStubBackend).toBe(loadServerBundleBackend);
+describe('serverStoreAdapter', () => {
+  it('wraps createServerBundleStore with togglePin', async () => {
     const backend = await loadServerBundleBackend();
     expect(typeof backend.createServerBundleStore).toBe('function');
     expect(typeof backend.seedFromFixture).toBe('function');

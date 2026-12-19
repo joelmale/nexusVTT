@@ -94,6 +94,39 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const DEFAULT_LIBRARY_DIMENSIONS = { width: 1920, height: 1080 };
+
+function measureLibraryImage(
+  src: string,
+): Promise<{ width: number; height: number }> {
+  if (typeof window === 'undefined' || !src) {
+    return Promise.resolve(DEFAULT_LIBRARY_DIMENSIONS);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (dims: { width: number; height: number }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(dims);
+    };
+    const timer = window.setTimeout(
+      () => finish(DEFAULT_LIBRARY_DIMENSIONS),
+      150,
+    );
+    const img = new window.Image();
+    img.onload = () => {
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        finish({ width: img.naturalWidth, height: img.naturalHeight });
+      } else {
+        finish(DEFAULT_LIBRARY_DIMENSIONS);
+      }
+    };
+    img.onerror = () => finish(DEFAULT_LIBRARY_DIMENSIONS);
+    img.src = src;
+  });
+}
+
 export function MapPickerModal({
   isOpen,
   initialTab = 'library',
@@ -279,6 +312,9 @@ export function MapPickerModal({
     if (!trimmedTitle) return;
 
     if (tab === 'library') {
+      const dimensions = await measureLibraryImage(
+        resolvePublicAsset(selectedMap.path),
+      );
       await onSubmit({
         title: trimmedTitle,
         description: description.trim(),
@@ -287,7 +323,7 @@ export function MapPickerModal({
           target: 'asset',
           assetId: selectedMap.id || `map-${Date.now()}`,
         },
-        dimensions: { width: 1920, height: 1080 },
+        dimensions,
       });
     } else if (tab === 'generate') {
       const frame = frameRef.current?.contentWindow;

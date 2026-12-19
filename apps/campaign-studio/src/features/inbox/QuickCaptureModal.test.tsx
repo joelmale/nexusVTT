@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -363,5 +363,22 @@ describe('QuickCaptureModal', () => {
     expect(inboxAddCalls.at(-1)?.[1]).toMatchObject({
       triagedTo: { kind: 'npc', id: 'npc-created-once' },
     });
+  });
+
+  it('shows a read-only status hint and disables Capture when store is not editable', () => {
+    const readOnlyStore = { ...mockStore, editable: false };
+    renderInSection(
+      <QuickCaptureModal
+        bundleOverride={mockBundle}
+        isOpen={true}
+        onClose={onClose}
+        storeOverride={readOnlyStore}
+      />,
+      { path: '/demo/ashes-of-veyra/notes', store: readOnlyStore },
+    );
+    expect(
+      within(screen.getByRole('dialog')).getByRole('status'),
+    ).toHaveTextContent(/read-only/i);
+    expect(screen.getByRole('button', { name: /Capture/i })).toBeDisabled();
   });
 });

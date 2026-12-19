@@ -48,8 +48,6 @@ export interface OverviewPanelProps {
   onAddPartyMember?: () => void;
   onManageParty?: () => void;
   canAddParty?: boolean;
-  /** Backward compatibility if any caller passes onMore */
-  onMore?: () => void;
 }
 
 export function OverviewPanel({
@@ -70,7 +68,6 @@ export function OverviewPanel({
   onAddPartyMember,
   onManageParty,
   canAddParty = false,
-  onMore,
 }: OverviewPanelProps) {
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
 
@@ -257,9 +254,6 @@ export function OverviewPanel({
                     className={styles.iconButton}
                     onClick={(e) => {
                       e.stopPropagation();
-                      if (onMore && !onOpenInSection && !onTogglePin && !onArchive) {
-                        onMore();
-                      }
                       setOpenMenuId((current) =>
                         current === record.id ? null : record.id,
                       );

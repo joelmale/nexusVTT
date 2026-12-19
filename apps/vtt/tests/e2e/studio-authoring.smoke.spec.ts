@@ -621,3 +621,26 @@ test('Studio enforces Parchment surface contrast and Player View security withou
     await identity.dispose();
   }
 });
+
+test('MapPreparation fits iPad portrait (768x1024) without horizontal overflow and closes drawers on Escape (CSA-38)', async ({
+  page,
+  diagnostics,
+}) => {
+  test.skip(!hasManagedSmokeStack(), 'Requires npm run test:e2e.');
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.goto('/codex-dm/demo/ashes-of-veyra/maps/map-glass-harbor');
+  await expect(page.getByRole('button', { name: 'Layers' })).toBeVisible();
+
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(768);
+
+  const layersToggle = page.getByRole('button', { name: 'Layers' });
+  await layersToggle.click();
+  await expect(layersToggle).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await expect(layersToggle).toHaveAttribute('aria-expanded', 'false');
+
+  expect(diagnostics.pageErrors).toEqual([]);
+});

@@ -1240,5 +1240,37 @@ describe('campaign prep routes', () => {
         latestPublishedRevision: 4,
       });
     });
+
+    it.each([
+      ['GET', '/prep/objects/not-a-uuid'],
+      ['GET', '/prep/objects/not-a-uuid/revisions'],
+      ['POST', '/prep/objects/not-a-uuid/pin'],
+      ['PUT', '/prep/objects/not-a-uuid'],
+      ['POST', '/prep/objects/not-a-uuid/archive'],
+      ['POST', '/prep/objects/not-a-uuid/restore'],
+      ['POST', '/prep/objects/not-a-uuid/retire'],
+      ['POST', '/prep/objects/not-a-uuid/publish'],
+      ['GET', '/prep/backlinks/not-a-uuid'],
+    ])(
+      'rejects invalid :objectId with 400 on %s %s (CSA-60)',
+      async (method, suffix) => {
+        const res = await fetch(`${baseUrl}/api/campaigns/${CAMPAIGN_ID}${suffix}`, {
+          method,
+          ...(method === 'GET'
+            ? {}
+            : {
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+              }),
+        });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toEqual({
+          error: 'objectId must be a valid UUID',
+        });
+        expect(campaignPrep.getObject).not.toHaveBeenCalled();
+        expect(campaignPrep.listRevisions).not.toHaveBeenCalled();
+        expect(campaignPrep.getBacklinks).not.toHaveBeenCalled();
+      },
+    );
   });
 });

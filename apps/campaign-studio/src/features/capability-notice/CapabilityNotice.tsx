@@ -39,12 +39,18 @@ export function CapabilityNoticeProvider({
             <p className={styles.phase}>
               {capability.status === 'implemented'
                 ? `Implemented: ${capability.targetPhase}`
-                : `Planned: ${capability.targetPhase}`}
+                : capability.status === 'local-demo'
+                  ? `Demo only: ${capability.targetPhase}`
+                  : capability.status === 'disabled'
+                    ? `Unavailable: ${capability.targetPhase}`
+                    : `Planned: ${capability.targetPhase}`}
             </p>
             <p className={styles.unchanged}>
               {capability.status === 'implemented'
                 ? 'Active in Campaign Studio.'
-                : 'No data changed.'}
+                : capability.status === 'local-demo'
+                  ? 'Read-only example; no data changed.'
+                  : 'No data changed.'}
             </p>
           </div>
           <button

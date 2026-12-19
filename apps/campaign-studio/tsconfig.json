@@ -27,10 +27,6 @@
       "@/*": ["./src/*"],
       "@/components/*": ["./src/components/*"],
       "@/lib/*": ["./src/lib/*"],
-      "@/hooks/*": ["./src/hooks/*"],
-      "@/types/*": ["./src/types/*"],
-      "@/db/*": ["./src/db/*"],
-      "@/stores/*": ["./src/stores/*"],
       "@/services/*": ["./src/services/*"]
     }
   },

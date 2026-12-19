@@ -23,15 +23,24 @@ export function MapsContent() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [modalTab, setModalTab] = useState<MapPickerTab>('library');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [demoMaps, setDemoMaps] = useState<CampaignMap[]>([]);
+  const [createError, setCreateError] = useState<string>();
+
+  const displayBundle =
+    !store.editable && demoMaps.length > 0
+      ? { ...bundle, maps: [...bundle.maps, ...demoMaps] }
+      : bundle;
 
   // Add Map starts on the asset library; Upload map starts on the upload tab.
   const openModal = (tab: MapPickerTab) => {
+    setCreateError(undefined);
     setModalTab(tab);
     setIsModalOpen(true);
   };
 
   const handleCreateMap = async (mapData: MapSubmitPayload) => {
     setIsSubmitting(true);
+    setCreateError(undefined);
     try {
       const newMapDraft = {
         title: mapData.title,
@@ -66,9 +75,8 @@ export function MapsContent() {
           layers: newMapDraft.layers,
           pins: [],
         };
-        bundle.maps.push(localMap);
+        setDemoMaps((prev) => [...prev, localMap]);
         setIsModalOpen(false);
-        navigate(`${basePath}/maps/${encodeURIComponent(id)}`);
         return;
       }
 
@@ -76,6 +84,8 @@ export function MapsContent() {
       if (result.ok && result.id) {
         setIsModalOpen(false);
         navigate(`${basePath}/maps/${encodeURIComponent(result.id)}`);
+      } else {
+        setCreateError(result.error || 'Could not create map.');
       }
     } finally {
       setIsSubmitting(false);
@@ -86,7 +96,7 @@ export function MapsContent() {
     <main className={styles.container}>
       <div className={styles.header}>
         <h1>Maps</h1>
-        {bundle.maps.length > 0 ? (
+        {displayBundle.maps.length > 0 ? (
           <button
             className={styles.addButton}
             data-testid="add-map-button"
@@ -99,7 +109,14 @@ export function MapsContent() {
         ) : null}
       </div>
 
-      {bundle.maps.length === 0 ? (
+      {createError ? <p role="alert">{createError}</p> : null}
+      {!store.editable && demoMaps.length > 0 ? (
+        <p role="status">
+          Added maps in demo mode are temporary preview entries and will not persist on reload.
+        </p>
+      ) : null}
+
+      {displayBundle.maps.length === 0 ? (
         <EmptyState
           action={
             <div className={styles.actions}>
@@ -125,7 +142,7 @@ export function MapsContent() {
           title="No maps yet."
         />
       ) : (
-        <MapsIndex basePath={basePath} bundle={bundle} />
+        <MapsIndex basePath={basePath} bundle={displayBundle} />
       )}
 
       <MapPickerModal

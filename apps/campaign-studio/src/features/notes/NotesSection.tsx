@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import type { CampaignNote } from '@/demo/fixture-registry';
@@ -211,6 +211,7 @@ function NoteDetail({ note }: { note: CampaignNote }) {
 
 export function NotesSection() {
   const { bundle, basePath, store } = useSectionBundle();
+  const [reorderError, setReorderError] = useState<string>();
   const { noteId } = useParams<{ noteId?: string }>();
   const { get, set, clear } = useSectionQuery();
   const { isPlayerView } = usePlayerView();
@@ -330,20 +331,74 @@ export function NotesSection() {
   const selected = isPlayerView && isSelectedPrivate ? undefined : rawSelected;
   const readOnlyEmpty = model.total === 0 && !store.editable;
 
+  const handleMoveNote = (index: number, delta: -1 | 1) => {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= model.rows.length) return;
+    const ids = model.rows.map((r) => r.id);
+    const [moved] = ids.splice(index, 1);
+    ids.splice(nextIndex, 0, moved!);
+    setReorderError(undefined);
+    void store.reorderNotes(ids).then((res) => {
+      if (!res.ok) setReorderError(res.error || 'Could not reorder notes.');
+    });
+  };
+
   const list =
     model.total === 0 ? (
       <p className={styles.emptyList}>No notes yet.</p>
     ) : model.rows.length === 0 ? (
       <p className={styles.emptyList}>No notes match these filters.</p>
     ) : (
-      <EntityList
-        ariaLabel="Note list"
-        getHref={(row) => `${basePath}/notes/${encodeURIComponent(row.id)}`}
-        getId={(row) => row.id}
-        groups={[{ id: 'notes', items: model.rows }]}
-        renderRow={(row) => <NoteRowContent row={row} />}
-        selectedId={noteId}
-      />
+      <>
+        {reorderError ? <p role="alert">{reorderError}</p> : null}
+        <EntityList
+          ariaLabel="Note list"
+          getHref={(row) => `${basePath}/notes/${encodeURIComponent(row.id)}`}
+          getId={(row) => row.id}
+          groups={[{ id: 'notes', items: model.rows }]}
+          renderRow={(row) => {
+            const index = model.rows.findIndex((r) => r.id === row.id);
+            return (
+              <>
+                <NoteRowContent row={row} />
+                {store.editable && model.rows.length > 1 ? (
+                  <span
+                    style={{ display: 'inline-flex', gap: '2px', marginLeft: '4px' }}
+                  >
+                    <button
+                      aria-label={`Move ${row.title} up`}
+                      disabled={index <= 0}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleMoveNote(index, -1);
+                      }}
+                      title="Move up"
+                      type="button"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      aria-label={`Move ${row.title} down`}
+                      disabled={index >= model.rows.length - 1}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleMoveNote(index, 1);
+                      }}
+                      title="Move down"
+                      type="button"
+                    >
+                      ↓
+                    </button>
+                  </span>
+                ) : null}
+              </>
+            );
+          }}
+          selectedId={noteId}
+        />
+      </>
     );
 
   return (

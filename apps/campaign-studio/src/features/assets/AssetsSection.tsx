@@ -1,3 +1,5 @@
+import Download from 'lucide-react/dist/esm/icons/download';
+import FilePlus2 from 'lucide-react/dist/esm/icons/file-plus-2';
 import FileText from 'lucide-react/dist/esm/icons/file-text';
 import Upload from 'lucide-react/dist/esm/icons/upload';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -69,10 +71,22 @@ function AssetImage({ asset, large }: { asset: UserAsset; large?: boolean }) {
   );
 }
 
+const USAGE_KIND_LABEL: Record<AssetUsage['kind'], string> = {
+  map: 'Map',
+  location: 'Location',
+  npc: 'NPC',
+  scene: 'Scene template',
+  note: 'Note',
+  handout: 'Handout',
+  session: 'Session',
+};
+
 interface AssetDetailProps {
   asset: UserAsset;
   usage: AssetUsage[];
   basePath: string;
+  canCreateHandout: boolean;
+  onCreateHandout: (asset: UserAsset) => Promise<void>;
   onUpdate: (
     id: string,
     patch: { name?: string; tags?: string[] },
@@ -84,6 +98,8 @@ function AssetDetail({
   asset,
   usage,
   basePath,
+  canCreateHandout,
+  onCreateHandout,
   onUpdate,
   onRemoved,
 }: AssetDetailProps) {
@@ -91,6 +107,8 @@ function AssetDetail({
   const [tagsText, setTagsText] = useState((asset.tags ?? []).join(', '));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [fieldError, setFieldError] = useState<string>();
+  const [handoutBusy, setHandoutBusy] = useState(false);
+  const [handoutError, setHandoutError] = useState<string>();
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [removeError, setRemoveError] = useState<string>();
@@ -151,6 +169,18 @@ function AssetDetail({
       setRemoveError(message(error, 'The asset could not be removed.'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const createHandout = async () => {
+    setHandoutBusy(true);
+    setHandoutError(undefined);
+    try {
+      await onCreateHandout(asset);
+    } catch (error) {
+      setHandoutError(message(error, 'Could not create handout note.'));
+    } finally {
+      setHandoutBusy(false);
     }
   };
 
@@ -220,15 +250,24 @@ function AssetDetail({
             <ul className={styles.chips}>
               {usage.map((item) => (
                 <li key={`${item.kind}:${item.id}`}>
-                  <Link
-                    className={styles.chip}
-                    to={`${basePath}/${item.section}/${encodeURIComponent(item.id)}`}
-                  >
-                    <span className={styles.chipKind}>
-                      {item.kind === 'map' ? 'Map' : 'Location'}
+                  {item.section ? (
+                    <Link
+                      className={styles.chip}
+                      to={`${basePath}/${item.section}/${encodeURIComponent(item.id)}`}
+                    >
+                      <span className={styles.chipKind}>
+                        {USAGE_KIND_LABEL[item.kind]}
+                      </span>
+                      {item.title}
+                    </Link>
+                  ) : (
+                    <span className={styles.chipStatic}>
+                      <span className={styles.chipKind}>
+                        {USAGE_KIND_LABEL[item.kind]}
+                      </span>
+                      {item.title}
                     </span>
-                    {item.title}
-                  </Link>
+                  )}
                 </li>
               ))}
             </ul>
@@ -237,7 +276,30 @@ function AssetDetail({
           )}
         </div>
 
-        <div>
+        <div className={styles.actions}>
+          {asset.fullImage ? (
+            <a
+              className={styles.secondaryButton}
+              download={asset.name}
+              href={assetImageUrl(asset)}
+            >
+              <Download aria-hidden="true" size={14} />
+              <span>Download</span>
+            </a>
+          ) : null}
+          {canCreateHandout ? (
+            <button
+              className={styles.secondaryButton}
+              disabled={handoutBusy}
+              onClick={() => void createHandout()}
+              type="button"
+            >
+              <FilePlus2 aria-hidden="true" size={14} />
+              <span>
+                {handoutBusy ? 'Creating…' : 'Create Handout Note'}
+              </span>
+            </button>
+          ) : null}
           <button
             className={styles.dangerButton}
             onClick={() => setConfirmOpen(true)}
@@ -246,6 +308,11 @@ function AssetDetail({
             Remove asset
           </button>
         </div>
+        {handoutError ? (
+          <p className={styles.error} role="alert">
+            {handoutError}
+          </p>
+        ) : null}
       </div>
 
       <ConfirmDialog
@@ -381,6 +448,22 @@ export function AssetsSection() {
   const handleRemoved = (id: string) => {
     setAssets((current) => current?.filter((asset) => asset.id !== id));
     navigate(`${basePath}/assets`);
+  };
+
+  const handleCreateHandout = async (asset: UserAsset) => {
+    const url = assetImageUrl(asset);
+    const body = url
+      ? `![${asset.name}](${url})\n\n`
+      : `${asset.name}\n\n`;
+    const result = await store.addItem('note', {
+      title: asset.name,
+      body,
+      audience: 'none',
+    });
+    if (!result.ok || !result.id) {
+      throw new Error(result.error ?? 'Could not create handout note.');
+    }
+    navigate(`${basePath}/notes/${encodeURIComponent(result.id)}`);
   };
 
   const handleFile = async (file: File | undefined) => {
@@ -549,7 +632,9 @@ export function AssetsSection() {
             <AssetDetail
               asset={selected}
               basePath={basePath}
+              canCreateHandout={store.editable}
               key={selected.id}
+              onCreateHandout={handleCreateHandout}
               onRemoved={handleRemoved}
               onUpdate={handleUpdate}
               usage={usageById.get(selected.id) ?? []}

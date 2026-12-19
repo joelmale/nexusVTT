@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from 'express';
 import { BackupError } from '../campaign-prep/studioBackup.js';
 import {
-  studioOutcomeSchema,
+  campaignEntryKindSchema,
   campaignEntrySchema,
+  campaignObjectStatusSchema,
   sessionPlanSchema,
+  studioOutcomeSchema,
 } from '@nexus/game-contracts';
 
 import type { DatabaseService } from '../database.js';
@@ -102,33 +104,15 @@ export interface CampaignPrepRouterOptions {
 }
 
 const OBJECT_KINDS = new Set<CampaignPrepObjectKind>([
-  'note',
-  'npc',
-  'location',
-  'faction',
-  'quest',
-  'lore',
-  'clue',
-  'session',
-  'act',
-  'encounter',
-  'party-member',
-  'homebrew-monster',
-  'item',
+  ...campaignEntryKindSchema.options,
   'scene-template',
   'campaign-map',
   'session-plan',
-  'secret',
-  'inbox-note',
-  'custom-creature',
 ]);
 
-const OBJECT_STATUSES = new Set<CampaignPrepObjectStatus>([
-  'draft',
-  'ready',
-  'retired',
-  'archived',
-]);
+const OBJECT_STATUSES = new Set<CampaignPrepObjectStatus>(
+  campaignObjectStatusSchema.options,
+);
 
 function routeParameter(value: string | string[] | undefined): string {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
@@ -225,6 +209,13 @@ export function createCampaignPrepRouter({
     requireAuthenticatedNonGuest,
     campaignRoleGuard((role, req) => role === 'owner' || req.method === 'GET'),
   );
+
+  router.param('objectId', (_req, res, next, objectId) => {
+    if (!isUuid(objectId)) {
+      return res.status(400).json({ error: 'objectId must be a valid UUID' });
+    }
+    return next();
+  });
 
   const ownerOnly = campaignRoleGuard((role) => role === 'owner');
   router.get(
@@ -664,6 +655,11 @@ export function createCampaignPrepRouter({
     );
   }
 
+  /**
+   * Backend lifecycle API-only endpoint (`CSA-61`).
+   * Permanently retires a prep object so it can no longer be published or loaded.
+   * Campaign Studio currently exposes `/archive` and `/restore` only.
+   */
   router.post(
     '/campaigns/:campaignId/prep/objects/:objectId/retire',
     async (req: Request, res: Response) => {
@@ -1036,12 +1032,6 @@ export function createCampaignPrepRouter({
         return res
           .status(400)
           .json({ error: 'currentStepIndex must be a non-negative integer' });
-      }
-      if (
-        body.status !== undefined &&
-        !['active', 'completed', 'abandoned'].includes(String(body.status))
-      ) {
-        return res.status(400).json({ error: 'status is invalid' });
       }
       if (
         body.status !== undefined &&

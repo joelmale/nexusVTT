@@ -17,8 +17,7 @@ npm run dev --workspace @nexus/campaign-studio
 
 Open `http://localhost:3003/codex-dm/`. Start the VTT backend for signed-in
 campaign authoring. Vite proxies `/api`, `/auth`, and `/users` to
-`VITE_VTT_API_URL` (default `http://localhost:5001`) and `/codex-api` to
-`VITE_DOC_API_URL` (default `http://localhost:3000`). The read-only Ashes of
+`VITE_VTT_API_URL` (default `http://localhost:5001`). The read-only Ashes of
 Veyra demo is available at `/codex-dm/demo/ashes-of-veyra/`.
 
 ## Author and run a session
@@ -80,6 +79,9 @@ and create fresh exports after key rotation. The VTT serves owner-only
 `POST /api/campaigns/:campaignId/prep/restore-copy` and
 `POST /api/campaigns/:campaignId/prep/outcomes`. Outcomes require the active
 activation ID, a stable request UUID for retries and up to 4,000 characters.
+`POST /api/campaigns/:campaignId/prep/objects/:objectId/retire` is a backend
+lifecycle API endpoint; the Studio UI uses archive and restore for recoverable
+removal.
 
 Published session plans pin their referenced revisions. Activation binds a
 published plan to a VTT session. The VTT owns live scenes, encounters, and

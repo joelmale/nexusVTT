@@ -23,7 +23,6 @@ export interface OneShotHubProps {
   basePath: string;
   onExportRunSheet?: () => void;
   store?: BundleStore;
-  onSeedTemplate?: () => void;
 }
 
 export function OneShotHub({
@@ -31,7 +30,6 @@ export function OneShotHub({
   basePath,
   onExportRunSheet,
   store: propStore,
-  onSeedTemplate,
 }: OneShotHubProps) {
   const budgetSelectId = useId();
   const sectionContext = useContext(SectionContext);
@@ -107,10 +105,6 @@ export function OneShotHub({
   };
 
   const handleSeedTemplate = async () => {
-    if (onSeedTemplate) {
-      onSeedTemplate();
-      return;
-    }
     if (!store?.editable) return;
     setActionError(undefined);
     const planPatch = {

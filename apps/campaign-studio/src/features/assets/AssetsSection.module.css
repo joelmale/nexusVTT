@@ -40,6 +40,7 @@
 }
 
 .primaryButton,
+.secondaryButton,
 .dangerButton,
 .tab,
 .tabActive {
@@ -54,6 +55,23 @@
   gap: 6px;
   min-height: var(--studio-control-height, 32px);
   padding: 0 12px;
+  text-decoration: none;
+}
+
+.secondaryButton {
+  background: var(--studio-surface-raised, transparent);
+  color: var(--studio-text, inherit);
+}
+
+.secondaryButton:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .primaryButton {
@@ -282,7 +300,8 @@
   padding: 0;
 }
 
-.chip {
+.chip,
+.chipStatic {
   align-items: center;
   border: 1px solid var(--studio-border-strong, #444);
   border-radius: 999px;
