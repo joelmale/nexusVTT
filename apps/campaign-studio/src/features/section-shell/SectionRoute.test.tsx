@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getFixtureBundle } from '@/demo/fixture-registry';
 import { CampaignContext } from '@/features/campaigns/CampaignContext';
 import { CapabilityNoticeProvider } from '@/features/capability-notice';
+import { StudioNavigationProvider } from '@/features/studio-shell/StudioNavigationProvider';
 
 import type { BundleStore } from './bundleStore';
 import { SectionRoute } from './SectionRoute';
@@ -38,21 +39,23 @@ function renderRoute(node: React.ReactElement, path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <CapabilityNoticeProvider>
-        <CampaignContext.Provider
-          value={{
-            activeCampaign: TEST_CAMPAIGN,
-            campaigns: [TEST_CAMPAIGN],
-            createCampaign: vi.fn(),
-            isDemoCampaign: false,
-            reload: vi.fn(),
-            rememberCampaign: vi.fn(),
-            state: 'ready',
-          }}
-        >
-          <Routes>
-            <Route element={node} path="/campaigns/:campaignId/*" />
-          </Routes>
-        </CampaignContext.Provider>
+        <StudioNavigationProvider>
+          <CampaignContext.Provider
+            value={{
+              activeCampaign: TEST_CAMPAIGN,
+              campaigns: [TEST_CAMPAIGN],
+              createCampaign: vi.fn(),
+              isDemoCampaign: false,
+              reload: vi.fn(),
+              rememberCampaign: vi.fn(),
+              state: 'ready',
+            }}
+          >
+            <Routes>
+              <Route element={node} path="/campaigns/:campaignId/*" />
+            </Routes>
+          </CampaignContext.Provider>
+        </StudioNavigationProvider>
       </CapabilityNoticeProvider>
     </MemoryRouter>,
   );

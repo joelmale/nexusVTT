@@ -72,7 +72,7 @@ describe('ConflictDialog', () => {
 
     const submit = screen.getByRole('button', { name: 'Keep my changes' });
     const checkbox = screen.getByRole('checkbox', {
-      name: 'Keep saved Display name',
+      name: 'Keep saved Display Name',
     });
 
     await user.click(checkbox);
