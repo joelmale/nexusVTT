@@ -733,27 +733,17 @@ describe('SessionPlan', () => {
     expect(screen.getByText('Session Run Sheet Export')).toBeInTheDocument();
   });
 
-  it('opens revision history modal and cleanly labels Chat Prep as experimental (CS-35)', async () => {
+  it('opens revision history modal and omits removed Chat Prep stub tab (CS-35, CSA-19)', async () => {
     const user = userEvent.setup();
-    const onCapability = vi.fn();
-    render(<SessionPlan model={model} onCapability={onCapability} />);
+    render(<SessionPlan model={model} onCapability={vi.fn()} />);
 
     // View history
     await user.click(screen.getByRole('button', { name: /View history/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/Revision History/i)).toBeInTheDocument();
 
-    // Chat Prep tab
-    const chatTab = screen.getByRole('tab', { name: /Chat Prep/i });
-    expect(chatTab).toHaveTextContent('Experimental');
-    await user.click(chatTab);
-    expect(onCapability).toHaveBeenCalledWith('session-plan.chat-prep');
-    expect(screen.getByText('AI Chat Preparation')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Conversational session prep with the Codex AI assistant/i,
-      ),
-    ).toBeInTheDocument();
+    // Chat Prep stub tab removed in Phase 6
+    expect(screen.queryByRole('tab', { name: /Chat Prep/i })).toBeNull();
   });
 
   it('filters library objects by type counter and act folder structure (CS-36)', async () => {

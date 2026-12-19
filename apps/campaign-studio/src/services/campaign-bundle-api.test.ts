@@ -504,18 +504,86 @@ describe('load + mapping round-trip', () => {
     expect(server.objects.get(added.id!)!.data.visibility).toBe('dm-only');
   });
 
-  it('maps scene templates and session plans from the list only', async () => {
-    server.put('scene-template', { id: 'st-1', title: 'Docks' });
+  it('loads scene templates with backgroundAssetRef and maps session plans from the list', async () => {
+    server.put('scene-template', {
+      id: 'st-1',
+      title: 'Docks',
+      backgroundAssetRef: { target: 'asset', assetId: 'asset-dock-bg' },
+    });
     server.put('session-plan', { id: 'sp-1', title: 'Session 1' }, 'ready');
     const bundle = await createServerBundleStore(CAMPAIGN).load();
-    expect(bundle.sceneTemplates).toEqual([{ id: 'st-1', title: 'Docks' }]);
+    expect(bundle.sceneTemplates).toEqual([
+      {
+        id: 'st-1',
+        title: 'Docks',
+        backgroundAssetRef: { target: 'asset', assetId: 'asset-dock-bg' },
+      },
+    ]);
     expect(bundle.sessions[0]).toMatchObject({
       id: 'sp-1',
       title: 'Session 1',
       status: 'planned',
     });
-    expect(server.calls.some((call) => call.path.endsWith('/st-1'))).toBe(
+  });
+
+  it('preserves previous pinnedIds when fetchPinnedObjectIds fails during reload', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    const first = await store.load();
+    expect(first.pinnedObjectIds).toEqual(['item-1', 'npc-1']);
+    server.failPins = true;
+    const second = await store.load();
+    expect(second.pinnedObjectIds).toEqual(['item-1', 'npc-1']);
+  });
+
+  it('preserves removed entries across load so restoreItem works, and prunes re-appeared live IDs', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+    const npc = await store.addItem('npc', { name: 'Removable NPC' });
+    expect(npc.ok).toBe(true);
+    const archived = await store.removeItem('npc', npc.id!);
+    expect(archived.ok).toBe(true);
+    // Focus reload while still archived should keep it restorable
+    await store.load();
+    const restored = await store.restoreItem('npc', npc.id!);
+    expect(restored.ok).toBe(true);
+    expect(store.getBundle().npcs.some((n) => n.id === npc.id)).toBe(true);
+
+    // Archive again, then simulate external restore before load() -> pruned from removed
+    await store.removeItem('npc', npc.id!);
+    server.objects.get(npc.id!)!.status = 'draft';
+    await store.load();
+    expect(store.getBundle().npcs.some((n) => n.id === npc.id)).toBe(true);
+    const secondRestore = await store.restoreItem('npc', npc.id!);
+    expect(secondRestore).toEqual({ ok: false, error: 'not-found' });
+  });
+
+  it('archives an orphan session-plan entry via removeItem("session", planId)', async () => {
+    server.put('session-plan', { id: 'sp-orphan', title: 'Orphan Plan' }, 'draft');
+    const store = createServerBundleStore(CAMPAIGN);
+    const loaded = await store.load();
+    expect(loaded.sessions.some((s) => s.id === 'sp-orphan')).toBe(true);
+    const removed = await store.removeItem('session', 'sp-orphan');
+    expect(removed).toEqual({ ok: true });
+    expect(store.getBundle().sessions.some((s) => s.id === 'sp-orphan')).toBe(
       false,
+    );
+    expect(server.objects.get('sp-orphan')!.status).toBe('archived');
+  });
+
+  it('persists handout.summary across save and reload', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+    const created = await store.addItem('handout', {
+      title: 'Torn Map',
+      summary: 'A stained parchment showing the east gate.',
+      content: ['Line one'],
+      folder: 'Maps',
+      audience: 'none',
+    });
+    expect(created.ok).toBe(true);
+    const reloaded = await createServerBundleStore(CAMPAIGN).load();
+    expect(reloaded.handouts.find((h) => h.id === created.id)?.summary).toBe(
+      'A stained parchment showing the east gate.',
     );
   });
 

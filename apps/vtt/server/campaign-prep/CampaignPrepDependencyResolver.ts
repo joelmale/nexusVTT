@@ -1,4 +1,7 @@
-import type { CampaignObjectRef } from '@nexus/game-contracts';
+import {
+  campaignEntryKindSchema,
+  type CampaignObjectRef,
+} from '@nexus/game-contracts';
 
 import type { CampaignRepository } from '../repositories/CampaignRepository.js';
 import type { LibraryObjectRepository } from '../repositories/LibraryObjectRepository.js';
@@ -39,21 +42,7 @@ export interface CampaignPrepDependencyResolverOptions {
 
 const BUNDLED_MAP_ID = /^default-map-\d+$/;
 
-const CAMPAIGN_ENTRY_KINDS = new Set([
-  'note',
-  'npc',
-  'location',
-  'faction',
-  'quest',
-  'lore',
-  'clue',
-  'session',
-  'act',
-  'encounter',
-  'party-member',
-  'homebrew-monster',
-  'item',
-]);
+const CAMPAIGN_ENTRY_KINDS = new Set<string>(campaignEntryKindSchema.options);
 
 function campaignObjectType(kind: string): PrepDependencyObjectType {
   if (CAMPAIGN_ENTRY_KINDS.has(kind)) {

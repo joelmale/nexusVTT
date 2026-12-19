@@ -160,6 +160,9 @@ export function MapPreparation({
     Object.fromEntries(model.layers.map((layer) => [layer.id, layer.visible])),
   );
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isPanning, setIsPanning] = useState(false);
+  const [demoNoticeDismissed, setDemoNoticeDismissed] = useState(false);
   // Tablet widths turn the layers/inspector panels into slide-over drawers.
   const [drawer, setDrawer] = useState<'layers' | 'inspector' | null>(null);
   const [mode, setMode] = useState<'select' | 'visibility' | 'add-pin'>('select');
@@ -178,6 +181,18 @@ export function MapPreparation({
   const [isSubmittingLocation, setIsSubmittingLocation] = useState(false);
 
   const mapTransformRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!optionsOpen && !isObjectModalOpen && !drawer) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (optionsOpen) setOptionsOpen(false);
+      else if (isObjectModalOpen) setIsObjectModalOpen(false);
+      else if (drawer) setDrawer(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [optionsOpen, isObjectModalOpen, drawer]);
 
   // Autosave: edits bump `changeVersion`; `persist` saves until
   // `savedVersion` catches up, never running two onSave calls at once.
@@ -294,6 +309,27 @@ export function MapPreparation({
     setZoom((current) => Math.min(1.8, Math.max(0.8, current + delta)));
   }
 
+  function createPinAt(x: number, y: number) {
+    if (!editable) return;
+    const clampedX = Math.max(0, Math.min(1, Math.round(x * 1000) / 1000));
+    const clampedY = Math.max(0, Math.min(1, Math.round(y * 1000) / 1000));
+    const newPinId = `pin-${Date.now()}`;
+    const newPin: MapPinViewModel = {
+      id: newPinId,
+      label: `Pin ${pins.length + 1}`,
+      x: clampedX,
+      y: clampedY,
+      layerIds: [layers[0]?.id ?? 'locations'],
+      color: '#22c55e',
+      visibility: 'players',
+      linkedObjects: [],
+    };
+    setPins((prev) => [...prev, newPin]);
+    setSelectedPinId(newPinId);
+    setMode('select');
+    markDirty();
+  }
+
   function handleMapClick(e: React.MouseEvent<HTMLDivElement>) {
     if (mode !== 'add-pin' || !editable) return;
     const mapEl = mapTransformRef.current;
@@ -302,25 +338,38 @@ export function MapPreparation({
     const rect = mapEl.getBoundingClientRect();
     const rawX = (e.clientX - rect.left) / rect.width;
     const rawY = (e.clientY - rect.top) / rect.height;
-    const x = Math.max(0, Math.min(1, Math.round(rawX * 1000) / 1000));
-    const y = Math.max(0, Math.min(1, Math.round(rawY * 1000) / 1000));
+    createPinAt(rawX, rawY);
+  }
 
-    const newPinId = `pin-${Date.now()}`;
-    const newPin: MapPinViewModel = {
-      id: newPinId,
-      label: `Pin ${pins.length + 1}`,
-      x,
-      y,
-      layerIds: [layers[0]?.id ?? 'locations'],
-      color: '#22c55e',
-      visibility: 'players',
-      linkedObjects: [],
+  function handleViewportPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || mode === 'add-pin') return;
+    const target = e.target as HTMLElement;
+    if (target.dataset?.panSurface !== 'true') return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const originX = pan.x;
+    const originY = pan.y;
+    let moved = false;
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      setIsPanning(true);
+      setPan({ x: originX + dx, y: originY + dy });
     };
 
-    setPins((prev) => [...prev, newPin]);
-    setSelectedPinId(newPinId);
-    setMode('select');
-    markDirty();
+    const onPointerUp = () => {
+      setIsPanning(false);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
   }
 
   function handlePinClick(pin: MapPinViewModel) {
@@ -395,17 +444,27 @@ export function MapPreparation({
 
   function handleDeleteLayer(layerId: string) {
     if (!editable || layers.length <= 1) return;
-    setLayers((prev) => prev.filter((l) => l.id !== layerId));
+    const remainingLayers = layers.filter((l) => l.id !== layerId);
+    const fallbackLayerId = remainingLayers[0]?.id;
+    setLayers(remainingLayers);
     setVisibleLayers((prev) => {
       const next = { ...prev };
       delete next[layerId];
       return next;
     });
     setPins((prev) =>
-      prev.map((p) => ({
-        ...p,
-        layerIds: p.layerIds.filter((id) => id !== layerId),
-      })),
+      prev.map((p) => {
+        const filtered = p.layerIds.filter((id) => id !== layerId);
+        return {
+          ...p,
+          layerIds:
+            filtered.length > 0
+              ? filtered
+              : fallbackLayerId
+                ? [fallbackLayerId]
+                : [],
+        };
+      }),
     );
     markDirty();
   }
@@ -574,14 +633,39 @@ export function MapPreparation({
     );
   }, [model.availableObjects, objectSearch]);
 
+  const showDemoNotice = !editable && !demoNoticeDismissed;
+  const minimapWidth = 62 / zoom;
+  const minimapHeight = 44 / zoom;
+  const minimapLeft = Math.max(
+    0,
+    Math.min(100 - minimapWidth, 50 - minimapWidth / 2 - pan.x / 8),
+  );
+  const minimapTop = Math.max(
+    0,
+    Math.min(100 - minimapHeight, 50 - minimapHeight / 2 - pan.y / 6),
+  );
+
   return (
-    <div className={styles.layout}>
-      {!editable && (
-        <div className={styles.demoNotice} role="region" aria-label="Demo mode notice">
+    <div
+      className={`${styles.layout} ${showDemoNotice ? styles.layoutWithBanner : ''}`}
+    >
+      {showDemoNotice && (
+        <div
+          className={styles.demoNotice}
+          role="region"
+          aria-label="Demo mode notice"
+        >
           <p>
             Map changes in demo mode are in-memory only and will not be saved.
           </p>
           <StartFromExample />
+          <button
+            aria-label="Dismiss demo mode notice"
+            onClick={() => setDemoNoticeDismissed(true)}
+            type="button"
+          >
+            <X size={14} />
+          </button>
         </div>
       )}
       {drawer ? (
@@ -903,7 +987,7 @@ export function MapPreparation({
               onClick={() => {
                 setSelectedPinId(pin.id);
                 // Where the layers panel is a drawer, jump to the details.
-                if (window.matchMedia?.('(max-width: 840px)').matches) {
+                if (window.matchMedia?.('(max-width: 1250px)').matches) {
                   setDrawer('inspector');
                 }
               }}
@@ -920,23 +1004,49 @@ export function MapPreparation({
       </aside>
 
       <main className={styles.mapWorkspace} aria-label={`${model.title} map`}>
-        <div className={styles.mapViewport}>
+        <div
+          className={styles.mapViewport}
+          onPointerDown={handleViewportPointerDown}
+        >
           <div
+            aria-label={
+              mode === 'add-pin' && editable
+                ? 'Map canvas — press Enter or Space to place a pin at center'
+                : undefined
+            }
             className={`${styles.mapTransform} ${mode === 'add-pin' ? styles.crosshairCursor : ''}`}
+            data-pan-surface="true"
             onClick={handleMapClick}
+            onKeyDown={(e) => {
+              if (
+                mode === 'add-pin' &&
+                editable &&
+                (e.key === 'Enter' || e.key === ' ')
+              ) {
+                e.preventDefault();
+                createPinAt(0.5, 0.5);
+              }
+            }}
             ref={mapTransformRef}
-            style={{ transform: `scale(${zoom})` }}
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transition: isPanning ? 'none' : undefined,
+            }}
+            tabIndex={mode === 'add-pin' && editable ? 0 : undefined}
           >
             {model.imagePath ? (
               <img
                 alt={`Top-down illustrated map of ${model.title}`}
                 className={styles.mapImage}
+                data-pan-surface="true"
+                draggable={false}
                 src={model.imagePath}
               />
             ) : (
               <div
                 aria-label={`${model.title} has no map image yet`}
                 className={styles.mapImage}
+                data-pan-surface="true"
                 data-testid="map-no-image"
                 role="img"
                 style={{ background: 'var(--studio-surface-sunken, #2a2a2a)' }}
@@ -1040,7 +1150,10 @@ export function MapPreparation({
             </button>
             <button
               aria-label="Recenter map"
-              onClick={() => setZoom(1)}
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 0, y: 0 });
+              }}
               title="Recenter map"
               type="button"
             >
@@ -1051,11 +1164,20 @@ export function MapPreparation({
             <span />
             {scaleText}
           </div>
-          <div className={styles.minimap}>
+          <div className={styles.minimap} data-testid="map-minimap">
             {model.imagePath ? (
               <img alt="" aria-hidden="true" src={model.imagePath} />
             ) : null}
-            <span style={{ height: `${44 / zoom}%`, width: `${62 / zoom}%` }} />
+            <span
+              data-testid="map-minimap-indicator"
+              style={{
+                height: `${minimapHeight}%`,
+                left: `${minimapLeft}%`,
+                top: `${minimapTop}%`,
+                transform: 'none',
+                width: `${minimapWidth}%`,
+              }}
+            />
           </div>
 
           <div className={styles.mapToolbar}>
@@ -1104,7 +1226,7 @@ export function MapPreparation({
               className={inspectorTab === 'settings' ? styles.activeTool : ''}
               onClick={() => {
                 setInspectorTab('settings');
-                if (window.matchMedia?.('(max-width: 840px)').matches) {
+                if (window.matchMedia?.('(max-width: 1250px)').matches) {
                   setDrawer('inspector');
                 }
               }}
@@ -1126,6 +1248,7 @@ export function MapPreparation({
       <LocationInspector
         editable={editable}
         fallbackImagePath={model.imagePath}
+        layers={layers}
         location={selectedLocation}
         onCapability={onCapability}
         onDeletePin={() => selectedPin && handleDeletePin(selectedPin.id)}
@@ -1245,6 +1368,7 @@ export function MapPreparation({
 
 interface LocationInspectorProps {
   fallbackImagePath: string;
+  layers: MapLayerViewModel[];
   location?: LocationViewModel;
   pin?: MapPinViewModel;
   editable?: boolean;
@@ -1268,6 +1392,7 @@ interface LocationInspectorProps {
 
 function LocationInspector({
   fallbackImagePath,
+  layers,
   location,
   pin,
   editable,
@@ -1508,6 +1633,46 @@ function LocationInspector({
                     ))}
                   </div>
                 </div>
+
+                {layers.length > 0 && (
+                  <fieldset className={styles.formGroup} style={{ border: 0, padding: 0 }}>
+                    <legend style={{ fontSize: '11px', marginBottom: '4px' }}>
+                      Assigned Layers
+                    </legend>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                      {layers.map((layer) => {
+                        const checked = pin.layerIds.includes(layer.id);
+                        return (
+                          <label
+                            key={layer.id}
+                            style={{
+                              alignItems: 'center',
+                              display: 'inline-flex',
+                              fontSize: '11px',
+                              gap: '4px',
+                            }}
+                          >
+                            <input
+                              aria-label={`Assign pin to layer ${layer.label}`}
+                              checked={checked}
+                              disabled={checked && pin.layerIds.length <= 1}
+                              onChange={() => {
+                                const nextLayerIds = checked
+                                  ? pin.layerIds.filter((id) => id !== layer.id)
+                                  : [...pin.layerIds, layer.id];
+                                if (nextLayerIds.length > 0) {
+                                  onUpdatePin({ layerIds: nextLayerIds });
+                                }
+                              }}
+                              type="checkbox"
+                            />
+                            {layer.label}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </fieldset>
+                )}
 
                 <div className={styles.formGroup}>
                   <label>Coordinates</label>

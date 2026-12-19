@@ -325,4 +325,38 @@ describe('AssetsSection', () => {
       'Use a PNG, JPEG or WebP image.',
     );
   });
+
+  it('provides a Download link and Create Handout Note action', async () => {
+    const ctrl: ServerBundleStoreController = {
+      load: vi.fn().mockResolvedValue(serverBundle()),
+      updateItem: vi.fn(),
+      addItem: vi.fn().mockResolvedValue({ ok: true, id: 'note-from-asset' }),
+    };
+    const { user } = renderSection('/campaigns/campaign-blank/assets/a1', {
+      backend: {
+        createServerBundleStore: vi.fn().mockReturnValue(ctrl),
+        seedFromFixture: vi.fn(),
+      },
+    });
+    const details = await screen.findByRole('region', {
+      name: 'Asset Harbor Map',
+    });
+    const download = within(details).getByRole('link', { name: 'Download' });
+    expect(download).toHaveAttribute('download', 'Harbor Map');
+    expect(download).toHaveAttribute('href', '/users/u1/a1.png');
+
+    await user.click(
+      within(details).getByRole('button', { name: 'Create Handout Note' }),
+    );
+    await waitFor(() =>
+      expect(ctrl.addItem).toHaveBeenCalledWith('note', {
+        title: 'Harbor Map',
+        body: '![Harbor Map](/users/u1/a1.png)\n\n',
+        audience: 'none',
+      }),
+    );
+    expect(screen.getByTestId('location')).toHaveTextContent(
+      '/campaigns/campaign-blank/notes/note-from-asset',
+    );
+  });
 });

@@ -43,6 +43,8 @@ export interface BacklinkRef {
 export interface BundleStore {
   bundle: CampaignFixtureBundle;
   status: 'loading' | 'ready' | 'error';
+  /** Error message when `status === 'error'`. */
+  error?: string;
   /** False for fixtures, catalog-only bundles, and users without permission. */
   editable: boolean;
   reload(): Promise<void>;
@@ -65,7 +67,7 @@ export interface BundleStore {
   /** Items that reference `id`, for the remove confirmation. */
   getBacklinks(id: string): Promise<BacklinkRef[]>;
   /** Toggle whether `objectId` is pinned in this campaign. */
-  togglePin?(objectId: string): Promise<SaveResult>;
+  togglePin?(objectId: string): Promise<SaveResult & { pinned?: boolean }>;
   /** Synchronously read the authoritative bundle from the underlying controller. */
   getLatestBundle?(): CampaignFixtureBundle;
   /** Read authoritative session and plan revisions for conflict-safe writes. */

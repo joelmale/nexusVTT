@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { SessionPlan as ContractPlan } from '@nexus/game-contracts';
 
 import {
-  authoringToContract,
   contractToAuthoring,
   draftContractPlan,
   normalizeAuthoring,
@@ -90,7 +89,7 @@ describe('authoringAdapter', () => {
     });
   });
 
-  describe('draftContractPlan / authoringToContract', () => {
+  describe('draftContractPlan', () => {
     it('emits contract visibility (players | dm-only) and valid UUIDs for all steps', () => {
       const contract = draftContractPlan({
         plan: {
@@ -109,7 +108,6 @@ describe('authoringAdapter', () => {
         updatedAt: '2026-10-28T01:00:00.000Z',
       });
 
-      expect(authoringToContract).toBe(draftContractPlan);
       expect(contract.steps).toHaveLength(2);
       expect(contract.steps[0]?.id).toBe(
         '11111111-1111-4111-8111-111111111111',

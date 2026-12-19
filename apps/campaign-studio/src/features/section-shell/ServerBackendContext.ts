@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 
 import type { ServerBundleBackend } from './bundleStore';
-import { loadServerBundleBackend } from './serverStoreStub';
+import { loadServerBundleBackend } from './serverStoreAdapter';
 
 /**
  * Optional injection point. `undefined` (no provider): use the dynamically

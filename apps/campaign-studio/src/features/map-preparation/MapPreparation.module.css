@@ -3,8 +3,15 @@
   grid-template-columns:
     var(--studio-layers-width) minmax(420px, 1fr)
     var(--studio-inspector-width);
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.layoutWithBanner {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .layersPanel,
@@ -25,8 +32,11 @@
   background: var(--studio-surface-raised);
   border-bottom: 1px solid var(--studio-border);
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   justify-content: space-between;
   min-height: 76px;
+  min-width: 0;
   padding: 12px 14px;
 }
 
@@ -365,6 +375,7 @@
   border-bottom: 1px solid var(--studio-border);
   display: flex;
   gap: 15px;
+  overflow-x: auto;
   padding: 0 15px;
 }
 
@@ -618,6 +629,7 @@
     transform: none;
     transition: transform 200ms ease;
     visibility: visible;
+    z-index: calc(var(--studio-z-popover) + 1);
   }
 
   .drawerToggles {
@@ -636,13 +648,13 @@
     opacity: 0.45;
     padding: 0;
     position: absolute;
-    z-index: calc(var(--studio-z-popover) - 1);
+    z-index: calc(var(--studio-z-popover) - 2);
   }
 }
 
 @media (max-width: 840px) {
   .layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .layersPanel {
@@ -664,6 +676,7 @@
     transform: none;
     transition: transform 200ms ease;
     visibility: visible;
+    z-index: calc(var(--studio-z-popover) + 1);
   }
 
   .drawerToggles button:first-child {
@@ -959,6 +972,7 @@
   border-bottom: 1px solid var(--studio-border, #3a3a3a);
   color: var(--studio-text, #f3f4f6);
   display: flex;
+  flex-wrap: wrap;
   font-size: 11px;
   gap: 12px;
   grid-column: 1 / -1;

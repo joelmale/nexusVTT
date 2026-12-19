@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -108,7 +108,7 @@ describe('SecretsPane', () => {
     });
   });
 
-  it('deletes secret', async () => {
+  it('deletes secret after confirmation', async () => {
     const user = userEvent.setup();
     const bundle = createTestBundle();
     const removeItem = vi.fn().mockResolvedValue({ ok: true });
@@ -121,8 +121,36 @@ describe('SecretsPane', () => {
     const deleteBtns = screen.getAllByRole('button', { name: 'Delete secret' });
     await user.click(deleteBtns[0]);
 
+    const dialog = await screen.findByRole('alertdialog');
+    expect(removeItem).not.toHaveBeenCalled();
+
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Remove secret' }),
+    );
+
     await waitFor(() => {
       expect(removeItem).toHaveBeenCalledWith('secret', 'sec-1');
     });
+  });
+
+  it('shows error alert when toggling secret reveal fails', async () => {
+    const user = userEvent.setup();
+    const bundle = createTestBundle();
+    const updateItem = vi
+      .fn()
+      .mockResolvedValue({ ok: false, error: 'Conflict on secret' });
+
+    renderInSection(<SecretsPane />, {
+      path: '/campaigns/test-c/notes?tab=secrets',
+      store: { bundle, editable: true, updateItem },
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: 'Mark secret as revealed' }),
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Conflict on secret',
+    );
   });
 });

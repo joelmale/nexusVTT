@@ -87,7 +87,7 @@ interface SessionPlanProps {
 }
 
 type WorkspaceTab = 'run-sheet' | 'notes' | 'player-facing' | 'attachments';
-type InspectorTab = 'details' | 'references' | 'chat-prep';
+type InspectorTab = 'details' | 'references';
 
 const TYPE_ICONS: Record<LibraryObjectType, typeof FileText> = {
   encounter: Swords,
@@ -1417,24 +1417,17 @@ export function SessionPlan({
             [
               ['details', 'Details'],
               ['references', 'References'],
-              ['chat-prep', 'Chat Prep'],
             ] as Array<[InspectorTab, string]>
           ).map(([tab, label]) => (
             <button
               aria-selected={inspectorTab === tab}
               className={inspectorTab === tab ? styles.activeTab : ''}
               key={tab}
-              onClick={() => {
-                setInspectorTab(tab);
-                if (tab === 'chat-prep') onCapability('session-plan.chat-prep');
-              }}
+              onClick={() => setInspectorTab(tab)}
               role="tab"
               type="button"
             >
               {label}
-              {tab === 'chat-prep' && (
-                <span className={styles.betaBadge}>Experimental</span>
-              )}
             </button>
           ))}
         </div>
@@ -1498,28 +1491,6 @@ export function SessionPlan({
                   ))}
                 </div>
               </InspectorSection>
-            </div>
-          ) : inspectorTab === 'chat-prep' ? (
-            <div
-              aria-label="Chat prep experimental tab"
-              className={styles.chatPrepPane}
-            >
-              <div className={styles.experimentalBadge}>
-                <Sparkles size={14} /> Experimental Feature
-              </div>
-              <h3>AI Chat Preparation</h3>
-              <p>
-                Conversational session prep with the Codex AI assistant is
-                currently experimental. You can brainstorm encounters, develop
-                NPC personas, and refine narrative pacing.
-              </p>
-              <button
-                className={styles.secondaryButton}
-                onClick={() => onCapability('session-plan.chat-prep')}
-                type="button"
-              >
-                Launch Chat Prep Assistant
-              </button>
             </div>
           ) : (
             <>
