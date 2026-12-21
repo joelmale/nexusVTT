@@ -1472,4 +1472,178 @@ describe('createSceneTemplateFromMap', () => {
       fogPreset: { mode: 'concealed', revealedShapes: [] },
     });
   });
+
+  it('derives a distinct scene-template UUID when sceneTemplateId collides with a campaign-map and fetches assets with no-store', async () => {
+    const collidingMapId = '65bc5c98-67d4-49fc-b577-bdb52ef595b7';
+    const createdScenes: Array<Record<string, unknown>> = [];
+    const assetFetchInits: Array<RequestInit | undefined> = [];
+    let uploadCount = 0;
+    let uploadedAsset: Record<string, unknown> | undefined;
+
+    const mapStepInput: PublishSessionPlanInput = {
+      ...input,
+      steps: [
+        {
+          command: 'open-scene',
+          durationMinutes: 15,
+          id: 'step-map-1',
+          mapImagePath: '/assets/defaults/base_maps/forest.webp',
+          sceneTemplateId: collidingMapId,
+          title: 'Forest Checkpoint',
+          track: 'main',
+          visibility: 'shared',
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (req, init) => {
+      const path = String(req);
+      if (path === '/api/users/profile') return json({ id: 'dm-1' });
+      if (path === '/api/campaigns') {
+        return json([{ id: CAMPAIGN_ID, name: input.campaignTitle }]);
+      }
+      if (path === '/api/user/dm-1/assets') {
+        assetFetchInits.push(init);
+        return json({ assets: uploadedAsset ? [uploadedAsset] : [] });
+      }
+      if (path === '/assets/defaults/base_maps/forest.webp') {
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => ({
+            type: 'image/webp',
+            arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer,
+          }),
+        } as unknown as Response;
+      }
+      if (path === '/api/user/dm-1/upload') {
+        uploadCount += 1;
+        const form = init?.body as FormData;
+        uploadedAsset = {
+          id: 'uploaded-map-1',
+          name: String(form.get('name')),
+          fullImage: 'users/dm-1/uploaded-map-1.png',
+        };
+        return json({ asset: uploadedAsset });
+      }
+      if (path === `/api/campaigns/${CAMPAIGN_ID}/prep/objects` && !init?.method) {
+        return json({
+          objects: [
+            {
+              id: collidingMapId,
+              kind: 'campaign-map',
+              title: 'Forest Checkpoint',
+              currentRevision: 1,
+              status: 'draft',
+            },
+            {
+              id: 'plan-1',
+              kind: 'session-plan',
+              title: input.planTitle,
+              currentRevision: 1,
+              status: 'draft',
+            },
+          ],
+        });
+      }
+      if (
+        path === `/api/campaigns/${CAMPAIGN_ID}/prep/objects` &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          kind: string;
+          data: Record<string, unknown>;
+        };
+        if (body.kind === 'scene-template') {
+          createdScenes.push(body.data);
+        }
+        return json({
+          object: {
+            id: body.data.id,
+            kind: body.kind,
+            title: body.data.name ?? body.data.title,
+            currentRevision: 1,
+            status: 'draft',
+          },
+        });
+      }
+      if (path.endsWith('/publish')) {
+        return json({
+          published: true,
+          plan: { id: 'plan-1', revision: 1, status: 'ready' },
+        });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await publishSessionPlan(mapStepInput);
+    await publishSessionPlan(mapStepInput);
+
+    expect(createdScenes).toHaveLength(2);
+    expect(createdScenes[0]?.id).not.toBe(collidingMapId);
+    expect(createdScenes[1]?.id).toBe(createdScenes[0]?.id);
+    expect(assetFetchInits).toHaveLength(2);
+    expect(assetFetchInits[0]?.cache).toBe('no-store');
+    expect(assetFetchInits[1]?.cache).toBe('no-store');
+    expect(uploadCount).toBe(1);
+  });
+
+  it('requests fresh user assets with cache no-store in createSceneTemplateFromMap', async () => {
+    let assetsInit: RequestInit | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (req, init) => {
+      const path = String(req);
+      if (path === '/api/users/profile') return json({ id: 'dm-1' });
+      if (path === '/api/user/dm-1/assets') {
+        assetsInit = init;
+        return json({ assets: [] });
+      }
+      if (path === '/maps/canals.png') {
+        return {
+          ok: true,
+          status: 200,
+          blob: async () => ({
+            type: 'image/png',
+            arrayBuffer: async () => new Uint8Array([9, 8, 7]).buffer,
+          }),
+        } as unknown as Response;
+      }
+      if (path === '/api/user/dm-1/upload') {
+        return json({
+          asset: {
+            id: 'uploaded-map-2',
+            name: 'Session Scene Map',
+            fullImage: 'users/dm-1/uploaded-map-2.png',
+          },
+        });
+      }
+      if (
+        path === `/api/campaigns/${CAMPAIGN_ID}/prep/objects` &&
+        init?.method === 'POST'
+      ) {
+        const body = JSON.parse(String(init.body)) as {
+          kind: string;
+          data: Record<string, unknown>;
+        };
+        return json({
+          object: {
+            id: body.data.id,
+            kind: body.kind,
+            title: body.data.name,
+            currentRevision: 1,
+            status: 'draft',
+          },
+        });
+      }
+      throw new Error(`Unexpected request: ${path}`);
+    });
+
+    await createSceneTemplateFromMap({
+      campaignId: CAMPAIGN_ID,
+      mapTitle: 'Canals',
+      assetId: 'default-map-canals',
+      mapImagePath: '/maps/canals.png',
+    });
+
+    expect(assetsInit?.cache).toBe('no-store');
+  });
 });

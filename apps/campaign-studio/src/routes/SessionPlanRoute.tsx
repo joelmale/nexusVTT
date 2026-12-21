@@ -304,15 +304,46 @@ function SessionPlanContent({
           };
         }
         if (command === 'open-scene') {
-          if (step.mapAssetId || step.mapImagePath) return step;
-          const linkedMap = sourceBundle?.maps.find(
-            (item) => item.id === (step.mapId || step.objectId),
-          );
-          if (!linkedMap) return step;
+          const isSceneTemplate = (id?: string) =>
+            Boolean(
+              id && sourceBundle?.sceneTemplates.some((item) => item.id === id),
+            );
+          const candidateMapId =
+            step.mapId || step.objectId || step.sceneTemplateId;
+          const linkedMap =
+            candidateMapId && !isSceneTemplate(candidateMapId)
+              ? sourceBundle?.maps.find((item) => item.id === candidateMapId)
+              : undefined;
+          const stripCollidingSceneTemplate =
+            Boolean(
+              step.sceneTemplateId &&
+                !isSceneTemplate(step.sceneTemplateId) &&
+                sourceBundle?.maps.some(
+                  (item) => item.id === step.sceneTemplateId,
+                ),
+            );
+          if (step.mapAssetId || step.mapImagePath) {
+            return stripCollidingSceneTemplate
+              ? { ...step, sceneTemplateId: undefined }
+              : step;
+          }
+          if (!linkedMap) {
+            return stripCollidingSceneTemplate
+              ? { ...step, sceneTemplateId: undefined }
+              : step;
+          }
           return {
             ...step,
+            sceneTemplateId:
+              step.sceneTemplateId === linkedMap.id
+                ? undefined
+                : step.sceneTemplateId,
             mapId: linkedMap.id,
-            mapSettings: { grid: linkedMap.grid, lighting: linkedMap.lighting, fogPreset: linkedMap.fogPreset },
+            mapSettings: {
+              grid: linkedMap.grid,
+              lighting: linkedMap.lighting,
+              fogPreset: linkedMap.fogPreset,
+            },
             mapAssetId: linkedMap.imageAssetRef?.assetId,
             mapImagePath: resolveMapImage(linkedMap),
           };

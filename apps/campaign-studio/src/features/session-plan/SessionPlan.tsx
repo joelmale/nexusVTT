@@ -712,6 +712,12 @@ export function SessionPlan({
     onDirty?.();
   }
 
+  const isCampaignMapId = (id: string) =>
+    Boolean(
+      bundle?.maps.some((m) => m.id === id) &&
+        !bundle?.sceneTemplates.some((s) => s.id === id),
+    );
+
   function handleInsertObjectIntoPlan() {
     if (!selectedObject) return;
     const cmd: StepCommandType =
@@ -744,7 +750,9 @@ export function SessionPlan({
           }
         : {}),
       ...(selectedObject.type === 'scene'
-        ? { sceneTemplateId: selectedObject.id }
+        ? isCampaignMapId(selectedObject.id)
+          ? { mapId: selectedObject.id, sceneTemplateId: undefined }
+          : { sceneTemplateId: selectedObject.id, mapId: undefined }
         : {}),
     };
 
@@ -784,7 +792,9 @@ export function SessionPlan({
             }
           : {}),
         ...(selectedObject.type === 'scene'
-          ? { sceneTemplateId: selectedObject.id }
+          ? isCampaignMapId(selectedObject.id)
+            ? { mapId: selectedObject.id, sceneTemplateId: undefined }
+            : { sceneTemplateId: selectedObject.id, mapId: undefined }
           : {}),
       };
     });
@@ -1183,6 +1193,7 @@ export function SessionPlan({
                     <StepRow
                       availableEntities={availableEntities}
                       index={index}
+                      isCampaignMapId={isCampaignMapId}
                       isSelected={selected}
                       key={step.id}
                       onDelete={() => deleteStep(step.id)}
@@ -1217,6 +1228,7 @@ export function SessionPlan({
                         <StepRow
                           availableEntities={availableEntities}
                           index={index}
+                          isCampaignMapId={isCampaignMapId}
                           isParallel
                           isSelected={selected}
                           key={step.id}
@@ -1950,6 +1962,7 @@ function WorkspacePlaceholder({
 interface StepRowProps {
   availableEntities?: LibraryObject[];
   index: number;
+  isCampaignMapId?: (id: string) => boolean;
   isParallel?: boolean;
   isSelected: boolean;
   onDelete?: () => void;
@@ -1966,6 +1979,7 @@ interface StepRowProps {
 function StepRow({
   availableEntities,
   index,
+  isCampaignMapId,
   isParallel = false,
   isSelected,
   onDelete,
@@ -2209,6 +2223,7 @@ function StepRow({
                       if (!selectedId) {
                         onEdit({
                           encounterId: undefined,
+                          mapId: undefined,
                           objectId: undefined,
                           referenceLabel: undefined,
                           sceneTemplateId: undefined,
@@ -2218,13 +2233,32 @@ function StepRow({
                       const targetEntity = availableEntities?.find(
                         (e) => e.id === selectedId,
                       );
+                      const commandFields: Partial<SessionStepViewModel> =
+                        cmdValue === 'deploy-encounter'
+                          ? {
+                              encounterId: selectedId,
+                              mapId: undefined,
+                              sceneTemplateId: undefined,
+                            }
+                          : cmdValue === 'open-scene'
+                            ? isCampaignMapId?.(selectedId)
+                              ? {
+                                  encounterId: undefined,
+                                  mapId: selectedId,
+                                  sceneTemplateId: undefined,
+                                }
+                              : {
+                                  encounterId: undefined,
+                                  mapId: undefined,
+                                  sceneTemplateId: selectedId,
+                                }
+                            : {
+                                encounterId: undefined,
+                                mapId: undefined,
+                                sceneTemplateId: undefined,
+                              };
                       onEdit({
-                        ...(cmdValue === 'deploy-encounter'
-                          ? { encounterId: selectedId }
-                          : {}),
-                        ...(cmdValue === 'open-scene'
-                          ? { sceneTemplateId: selectedId }
-                          : {}),
+                        ...commandFields,
                         objectId: selectedId,
                         referenceLabel: targetEntity?.title,
                       });
@@ -2233,6 +2267,7 @@ function StepRow({
                       step.objectId ||
                       step.encounterId ||
                       step.sceneTemplateId ||
+                      step.mapId ||
                       ''
                     }
                   >
