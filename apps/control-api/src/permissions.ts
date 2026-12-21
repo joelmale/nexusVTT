@@ -24,6 +24,8 @@ export const PERMISSIONS = [
   'codex:settings',
   'audit:read',
   'admins:manage',
+  'users:read',
+  'users:manage',
   'ops:read',
   'assets:read',
   'assets:write',
@@ -37,8 +39,8 @@ export type Permission = (typeof PERMISSIONS)[number];
 export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
   platform_admin: PERMISSIONS,
   content_editor: ['codex:read', 'codex:write', 'assets:read', 'assets:write', 'rules:read', 'rules:write'],
-  operator: ['codex:read', 'codex:operate', 'audit:read', 'ops:read', 'assets:read'],
-  auditor: ['codex:read', 'audit:read', 'ops:read', 'assets:read', 'rules:read'],
+  operator: ['codex:read', 'codex:operate', 'audit:read', 'users:read', 'ops:read', 'assets:read'],
+  auditor: ['codex:read', 'audit:read', 'users:read', 'ops:read', 'assets:read', 'rules:read'],
 };
 
 /**

@@ -141,6 +141,18 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
       expect(location).toBe('/?oauthError=google_auth_error');
     });
 
+    it('redirects with account_deactivated when Google strategy rejects a deactivated user', async () => {
+      const { baseUrl, behavior } = await startApp();
+      behavior.googleCallback = {
+        err: null,
+        user: false,
+        info: { message: 'account_deactivated' },
+      };
+      const { status, location } = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(status).toBe(302);
+      expect(location).toBe('/?oauthError=account_deactivated');
+    });
+
     it('redirects with an error flag when no user is returned', async () => {
       const { baseUrl, behavior } = await startApp();
       behavior.googleCallback = { err: null, user: false };
@@ -203,6 +215,18 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
       const { status, location } = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
       expect(status).toBe(302);
       expect(location).toBe('https://app.example.test/home');
+    });
+
+    it('redirects with account_deactivated when Discord strategy rejects a deactivated user', async () => {
+      const { baseUrl, behavior } = await startApp();
+      behavior.googleCallback = {
+        err: null,
+        user: false,
+        info: { message: 'account_deactivated' },
+      };
+      const { status, location } = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(status).toBe(302);
+      expect(location).toBe('/?oauthError=account_deactivated');
     });
 
     // See the matching note under GET /auth/google/callback: the NODE_ENV

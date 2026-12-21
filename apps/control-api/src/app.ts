@@ -9,6 +9,7 @@ import { ctx, sendError, type RequestContext } from './http/context.js';
 import { apiRateLimit, loadSession } from './http/guard.js';
 import { adminRouter } from './routes/admin.js';
 import { loginRouter, logoutRouter } from './routes/auth.js';
+import { usersRouter } from './routes/users.js';
 import { operationsRouter } from './operations/summary.js';
 import { rulesProxy } from './rules/proxy.js';
 
@@ -112,6 +113,7 @@ export function createApp(deps: AppDeps): Express {
   api.use(apiRateLimit(deps));
   api.use(logoutRouter(deps));
   api.use(adminRouter(deps));
+  api.use(usersRouter(deps));
   api.use(operationsRouter(deps));
   api.use('/codex', codexProxy(deps));
   api.use('/assets', assetsProxy(deps));

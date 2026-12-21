@@ -9,14 +9,24 @@ import type {
   AuditEventRecord,
   CompleteLoginInput,
   ControlStore,
+  CreateLocalUserResult,
   DatabaseDomain,
   DatabaseRowsResult,
   DatabaseTableSchema,
   DatabaseTableSummary,
+  DeleteUserResult,
   GrantResult,
+  ListUsersOptions,
+  ListUsersResult,
+  ManagedUserDetail,
+  ManagedUserSummary,
+  ResetLocalUserPasswordResult,
   RevokeResult,
+  RevokeUserSessionsResult,
   SessionContext,
   SessionRecord,
+  UpdateUserResult,
+  UserImpactCounts,
 } from './types.js';
 
 type Queryable = Pick<pg.PoolClient, 'query'>;
@@ -87,6 +97,8 @@ export function redactRowData(row: Record<string, unknown>): Record<string, unkn
 const ROLE_CHANGE_LOCK = "hashtext('nexus_control.user_roles')";
 
 const USER_COLUMNS = `u.id, u.email, u.name, u."displayName", u.provider, u."isActive"`;
+const MANAGED_USER_COLUMNS = `u.id, u.email, u.name, u."displayName", u.provider, u."isActive", u."lastLogin", u."createdAt", u."updatedAt"`;
+const MANAGED_USER_DETAIL_COLUMNS = `${MANAGED_USER_COLUMNS}, u.bio, u."avatarUrl"`;
 
 interface UserRow {
   id: string;
@@ -95,6 +107,64 @@ interface UserRow {
   displayName: string | null;
   provider: string;
   isActive: boolean | null;
+}
+
+interface ManagedUserRow {
+  id: string;
+  email: string | null;
+  name: string;
+  displayName: string | null;
+  provider: string;
+  isActive: boolean | null;
+  lastLogin: Date | null;
+  createdAt: Date | null;
+  updatedAt: Date | null;
+  roles: string[] | null;
+}
+
+interface ManagedUserDetailRow extends ManagedUserRow {
+  bio: string | null;
+  avatarUrl: string | null;
+  hasAdminIdentity: boolean;
+}
+
+function toManagedUserSummary(row: ManagedUserRow): ManagedUserSummary {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    displayName: row.displayName,
+    provider: row.provider,
+    isActive: row.isActive === true,
+    lastLogin: row.lastLogin ?? null,
+    createdAt: row.createdAt ?? null,
+    updatedAt: row.updatedAt ?? null,
+    roles: toRoles(row.roles ?? []),
+  };
+}
+
+const ZERO_IMPACT: UserImpactCounts = {
+  campaignsOwned: 0,
+  charactersOwned: 0,
+  hostedSessions: 0,
+  activeVttSessions: 0,
+  activeAdminSessions: 0,
+};
+
+function isMissingFunctionError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === '42883'
+  );
+}
+
+function isUniqueViolationError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === '23505'
+  );
 }
 
 function toUser(row: UserRow): AdminUser {
@@ -385,6 +455,467 @@ export class PgControlStore implements ControlStore {
       record.roles.push({ role: row.role, grantedAt: row.granted_at, grantedBy: row.granted_by });
     }
     return [...byUser.values()];
+  }
+
+  private async getImpactCounts(client: Queryable, userId: string): Promise<UserImpactCounts> {
+    try {
+      const { rows } = await client.query<{
+        campaigns_owned: string;
+        characters_owned: string;
+        hosted_sessions: string;
+        active_vtt_sessions: string;
+        active_admin_sessions: string;
+      }>('SELECT * FROM control_user_impact_counts($1)', [userId]);
+      const row = rows[0];
+      if (!row) return { ...ZERO_IMPACT };
+      return {
+        campaignsOwned: Number(row.campaigns_owned ?? 0),
+        charactersOwned: Number(row.characters_owned ?? 0),
+        hostedSessions: Number(row.hosted_sessions ?? 0),
+        activeVttSessions: Number(row.active_vtt_sessions ?? 0),
+        activeAdminSessions: Number(row.active_admin_sessions ?? 0),
+      };
+    } catch (error) {
+      if (isMissingFunctionError(error)) {
+        const { rows } = await client.query<{ count: string }>(
+          'SELECT count(*)::text AS count FROM admin_sessions WHERE user_id = $1',
+          [userId],
+        );
+        return { ...ZERO_IMPACT, activeAdminSessions: Number(rows[0]?.count ?? 0) };
+      }
+      throw error;
+    }
+  }
+
+  private async revokeVttSessions(client: Queryable, userId: string): Promise<number> {
+    try {
+      const { rows } = await client.query<{ count: string }>(
+        'SELECT control_revoke_user_vtt_sessions($1)::text AS count',
+        [userId],
+      );
+      return Number(rows[0]?.count ?? 0);
+    } catch (error) {
+      if (isMissingFunctionError(error)) return 0;
+      throw error;
+    }
+  }
+
+  async listUsers(options: ListUsersOptions): Promise<ListUsersResult> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+    if (options.search && options.search.trim().length > 0) {
+      params.push(`%${options.search.trim()}%`);
+      const idx = params.length;
+      conditions.push(
+        `(COALESCE(u.email, '') ILIKE $${idx} OR u.name ILIKE $${idx} OR COALESCE(u."displayName", '') ILIKE $${idx})`,
+      );
+    }
+    if (options.provider) {
+      params.push(options.provider);
+      conditions.push(`u.provider = $${params.length}`);
+    }
+    if (options.status === 'active') {
+      conditions.push('u."isActive" IS TRUE');
+    } else if (options.status === 'inactive') {
+      conditions.push('u."isActive" IS NOT TRUE');
+    }
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const countRes = await this.pool.query<{ count: string }>(
+      `SELECT count(*)::bigint AS count FROM users u ${whereClause}`,
+      params,
+    );
+    const totalCount = Number(countRes.rows[0]?.count ?? 0);
+
+    const limitParam = params.length + 1;
+    const offsetParam = params.length + 2;
+    const { rows } = await this.pool.query<ManagedUserRow>(
+      `SELECT ${MANAGED_USER_COLUMNS},
+              ARRAY(SELECT r.role FROM user_roles r
+                     WHERE r.user_id = u.id AND r.revoked_at IS NULL
+                     ORDER BY r.role) AS roles
+         FROM users u
+         ${whereClause}
+        ORDER BY u."createdAt" DESC NULLS LAST, u.id ASC
+        LIMIT $${limitParam} OFFSET $${offsetParam}`,
+      [...params, options.limit, options.offset],
+    );
+    return {
+      users: rows.map(toManagedUserSummary),
+      totalCount,
+      limit: options.limit,
+      offset: options.offset,
+    };
+  }
+
+  async getUserDetail(userId: string): Promise<ManagedUserDetail | null> {
+    const { rows } = await this.pool.query<ManagedUserDetailRow>(
+      `SELECT ${MANAGED_USER_DETAIL_COLUMNS},
+              ARRAY(SELECT r.role FROM user_roles r
+                     WHERE r.user_id = u.id AND r.revoked_at IS NULL
+                     ORDER BY r.role) AS roles,
+              EXISTS(SELECT 1 FROM admin_identities ai WHERE ai.user_id = u.id) AS "hasAdminIdentity"
+         FROM users u
+        WHERE u.id = $1`,
+      [userId],
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const impact = await this.getImpactCounts(this.pool, userId);
+    return {
+      ...toManagedUserSummary(row),
+      bio: row.bio ?? null,
+      avatarUrl: row.avatarUrl ?? null,
+      hasAdminIdentity: row.hasAdminIdentity === true,
+      impact,
+    };
+  }
+
+  async createLocalUser(
+    input: {
+      email: string;
+      name: string;
+      displayName: string | null;
+      passwordHash: string;
+      passwordSalt: string;
+      passwordIterations: number;
+    },
+    audit: AuditDraft,
+  ): Promise<CreateLocalUserResult> {
+    return this.transaction(async (client) => {
+      const existing = await client.query<{ id: string }>(
+        'SELECT id FROM users WHERE lower(email) = lower($1) LIMIT 1',
+        [input.email],
+      );
+      if (existing.rows.length > 0) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: null,
+          outcome: 'conflict',
+          summary: { ...audit.summary, result: 'email_exists' },
+        });
+        return { status: 'email_exists' };
+      }
+      try {
+        const { rows } = await client.query<ManagedUserRow>(
+          `INSERT INTO users (email, name, "displayName", provider, "passwordHash", "passwordSalt", "passwordIterations", "isActive")
+           VALUES ($1, $2, $3, 'local', $4, $5, $6, TRUE)
+           RETURNING id, email, name, "displayName", provider, "isActive", "lastLogin", "createdAt", "updatedAt", ARRAY[]::text[] AS roles`,
+          [
+            input.email,
+            input.name,
+            input.displayName,
+            input.passwordHash,
+            input.passwordSalt,
+            input.passwordIterations,
+          ],
+        );
+        const created = toManagedUserSummary(rows[0]!);
+        await insertAudit(client, {
+          ...audit,
+          resourceId: created.id,
+          outcome: 'success',
+          summary: { ...audit.summary, result: 'created' },
+        });
+        return { status: 'created', user: created };
+      } catch (error) {
+        if (isUniqueViolationError(error)) {
+          await insertAudit(client, {
+            ...audit,
+            resourceId: null,
+            outcome: 'conflict',
+            summary: { ...audit.summary, result: 'email_exists' },
+          });
+          return { status: 'email_exists' };
+        }
+        throw error;
+      }
+    });
+  }
+
+  async updateUser(
+    input: {
+      userId: string;
+      actorUserId: string;
+      name?: string;
+      displayName?: string | null;
+      isActive?: boolean;
+    },
+    audit: AuditDraft,
+  ): Promise<UpdateUserResult> {
+    return this.transaction(async (client) => {
+      if (input.isActive === false) {
+        await client.query(`SELECT pg_advisory_xact_lock(${ROLE_CHANGE_LOCK})`);
+      }
+      const currentRes = await client.query<ManagedUserRow>(
+        `SELECT ${MANAGED_USER_COLUMNS},
+                ARRAY(SELECT r.role FROM user_roles r
+                       WHERE r.user_id = u.id AND r.revoked_at IS NULL
+                       ORDER BY r.role) AS roles
+           FROM users u
+          WHERE u.id = $1`,
+        [input.userId],
+      );
+      const current = currentRes.rows[0];
+      if (!current) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'failure',
+          summary: { ...audit.summary, result: 'not_found' },
+        });
+        return { status: 'not_found' };
+      }
+      const currentRoles = toRoles(current.roles ?? []);
+      if (input.isActive === false) {
+        if (input.userId === input.actorUserId) {
+          await insertAudit(client, {
+            ...audit,
+            resourceId: input.userId,
+            outcome: 'conflict',
+            summary: { ...audit.summary, result: 'self_deactivation_forbidden' },
+          });
+          return { status: 'self_deactivation_forbidden' };
+        }
+        if (currentRoles.includes('platform_admin')) {
+          const { rows } = await client.query<{ count: string }>(
+            `SELECT count(*) AS count FROM user_roles r
+               JOIN users u ON u.id = r.user_id
+              WHERE r.role = 'platform_admin' AND r.revoked_at IS NULL
+                AND u."isActive" IS TRUE AND r.user_id <> $1`,
+            [input.userId],
+          );
+          if (Number(rows[0]?.count ?? 0) < 1) {
+            await insertAudit(client, {
+              ...audit,
+              resourceId: input.userId,
+              outcome: 'conflict',
+              summary: { ...audit.summary, result: 'last_platform_admin' },
+            });
+            return { status: 'last_platform_admin' };
+          }
+        }
+      }
+
+      const sets: string[] = [];
+      const values: unknown[] = [input.userId];
+      if (input.name !== undefined) {
+        values.push(input.name);
+        sets.push(`name = $${values.length}`);
+      }
+      if (input.displayName !== undefined) {
+        values.push(input.displayName);
+        sets.push(`"displayName" = $${values.length}`);
+      }
+      if (input.isActive !== undefined) {
+        values.push(input.isActive);
+        sets.push(`"isActive" = $${values.length}`);
+      }
+      sets.push('"updatedAt" = NOW()');
+
+      const updatedRes = await client.query<ManagedUserRow>(
+        `UPDATE users u
+            SET ${sets.join(', ')}
+          WHERE u.id = $1
+          RETURNING ${MANAGED_USER_COLUMNS},
+                    ARRAY(SELECT r.role FROM user_roles r
+                           WHERE r.user_id = u.id AND r.revoked_at IS NULL
+                           ORDER BY r.role) AS roles`,
+        values,
+      );
+      const updated = toManagedUserSummary(updatedRes.rows[0]!);
+      let adminSessions = 0;
+      let vttSessions = 0;
+      if (input.isActive === false) {
+        const deletedAdmin = await client.query(
+          'DELETE FROM admin_sessions WHERE user_id = $1',
+          [input.userId],
+        );
+        adminSessions = deletedAdmin.rowCount ?? 0;
+        vttSessions = await this.revokeVttSessions(client, input.userId);
+      }
+      await insertAudit(client, {
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'success',
+        summary: {
+          ...audit.summary,
+          previousActive: current.isActive === true,
+          nextActive: updated.isActive,
+          adminSessions,
+          vttSessions,
+          result: 'updated',
+        },
+      });
+      return { status: 'updated', user: updated, revokedSessions: { adminSessions, vttSessions } };
+    });
+  }
+
+  async revokeUserSessions(
+    input: { userId: string },
+    audit: AuditDraft,
+  ): Promise<RevokeUserSessionsResult> {
+    return this.transaction(async (client) => {
+      const exists = await client.query<{ id: string }>(
+        'SELECT id FROM users WHERE id = $1',
+        [input.userId],
+      );
+      if (exists.rows.length === 0) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'failure',
+          summary: { ...audit.summary, result: 'not_found' },
+        });
+        return { status: 'not_found' };
+      }
+      const deletedAdmin = await client.query(
+        'DELETE FROM admin_sessions WHERE user_id = $1',
+        [input.userId],
+      );
+      const adminSessions = deletedAdmin.rowCount ?? 0;
+      const vttSessions = await this.revokeVttSessions(client, input.userId);
+      await insertAudit(client, {
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'success',
+        summary: { ...audit.summary, adminSessions, vttSessions, result: 'revoked' },
+      });
+      return { status: 'revoked', adminSessions, vttSessions };
+    });
+  }
+
+  async resetLocalUserPassword(
+    input: {
+      userId: string;
+      passwordHash: string;
+      passwordSalt: string;
+      passwordIterations: number;
+    },
+    audit: AuditDraft,
+  ): Promise<ResetLocalUserPasswordResult> {
+    return this.transaction(async (client) => {
+      const existing = await client.query<{ id: string; provider: string }>(
+        'SELECT id, provider FROM users WHERE id = $1',
+        [input.userId],
+      );
+      const row = existing.rows[0];
+      if (!row) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'failure',
+          summary: { ...audit.summary, result: 'not_found' },
+        });
+        return { status: 'not_found' };
+      }
+      if (row.provider !== 'local') {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'conflict',
+          summary: { ...audit.summary, provider: row.provider, result: 'not_local_user' },
+        });
+        return { status: 'not_local_user' };
+      }
+      await client.query(
+        `UPDATE users
+            SET "passwordHash" = $2,
+                "passwordSalt" = $3,
+                "passwordIterations" = $4,
+                "updatedAt" = NOW()
+          WHERE id = $1`,
+        [input.userId, input.passwordHash, input.passwordSalt, input.passwordIterations],
+      );
+      const deletedAdmin = await client.query(
+        'DELETE FROM admin_sessions WHERE user_id = $1',
+        [input.userId],
+      );
+      const adminSessions = deletedAdmin.rowCount ?? 0;
+      const vttSessions = await this.revokeVttSessions(client, input.userId);
+      await insertAudit(client, {
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'success',
+        summary: { ...audit.summary, adminSessions, vttSessions, result: 'reset' },
+      });
+      return { status: 'reset', adminSessions, vttSessions };
+    });
+  }
+
+  async deleteUser(
+    input: { userId: string; actorUserId: string },
+    audit: AuditDraft,
+  ): Promise<DeleteUserResult> {
+    return this.transaction(async (client) => {
+      await client.query(`SELECT pg_advisory_xact_lock(${ROLE_CHANGE_LOCK})`);
+      if (input.userId === input.actorUserId) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'conflict',
+          summary: { ...audit.summary, result: 'self_deletion_forbidden' },
+        });
+        return { status: 'self_deletion_forbidden' };
+      }
+      const currentRes = await client.query<{
+        id: string;
+        email: string | null;
+        provider: string;
+        roles: string[] | null;
+      }>(
+        `SELECT u.id, u.email, u.provider,
+                ARRAY(SELECT r.role FROM user_roles r
+                       WHERE r.user_id = u.id AND r.revoked_at IS NULL
+                       ORDER BY r.role) AS roles
+           FROM users u
+          WHERE u.id = $1`,
+        [input.userId],
+      );
+      const current = currentRes.rows[0];
+      if (!current) {
+        await insertAudit(client, {
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'failure',
+          summary: { ...audit.summary, result: 'not_found' },
+        });
+        return { status: 'not_found' };
+      }
+      if (toRoles(current.roles ?? []).includes('platform_admin')) {
+        const { rows } = await client.query<{ count: string }>(
+          `SELECT count(*) AS count FROM user_roles r
+             JOIN users u ON u.id = r.user_id
+            WHERE r.role = 'platform_admin' AND r.revoked_at IS NULL
+              AND u."isActive" IS TRUE AND r.user_id <> $1`,
+          [input.userId],
+        );
+        if (Number(rows[0]?.count ?? 0) < 1) {
+          await insertAudit(client, {
+            ...audit,
+            resourceId: input.userId,
+            outcome: 'conflict',
+            summary: { ...audit.summary, result: 'last_platform_admin' },
+          });
+          return { status: 'last_platform_admin' };
+        }
+      }
+      const impact = await this.getImpactCounts(client, input.userId);
+      await this.revokeVttSessions(client, input.userId);
+      await client.query('DELETE FROM users WHERE id = $1', [input.userId]);
+      await insertAudit(client, {
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'success',
+        summary: {
+          ...audit.summary,
+          targetEmail: current.email,
+          provider: current.provider,
+          impact,
+          result: 'deleted',
+        },
+      });
+      return { status: 'deleted', userId: input.userId, impact };
+    });
   }
 
   async listAuditEvents(options: { limit: number; beforeId?: string }): Promise<AuditEventRecord[]> {

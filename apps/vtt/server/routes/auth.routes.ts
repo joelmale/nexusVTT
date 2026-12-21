@@ -191,6 +191,11 @@ export function createAuthRouter({
         }
 
         if (!user) {
+          const message = (info as { message?: unknown } | undefined)?.message;
+          if (message === 'account_deactivated') {
+            console.warn('Google OAuth failed: account deactivated');
+            return res.redirect('/?oauthError=account_deactivated');
+          }
           console.warn('Google OAuth failed: no user returned', info);
           return res.redirect('/?oauthError=google_no_user');
         }
@@ -211,13 +216,32 @@ export function createAuthRouter({
     captureOAuthReturnTo,
     passport.authenticate('discord'),
   );
-  router.get(
-    '/auth/discord/callback',
-    passport.authenticate('discord', { failureRedirect: '/' }),
-    (req, res) => {
-      res.redirect(consumeOAuthRedirect(req));
-    },
-  );
+  router.get('/auth/discord/callback', (req, res, next) => {
+    passport.authenticate(
+      'discord',
+      (err: unknown, user: Express.User | false, info?: unknown) => {
+        if (err) {
+          console.error('Discord OAuth callback failed:', err);
+          return res.redirect('/');
+        }
+        if (!user) {
+          const message = (info as { message?: unknown } | undefined)?.message;
+          if (message === 'account_deactivated') {
+            console.warn('Discord OAuth failed: account deactivated');
+            return res.redirect('/?oauthError=account_deactivated');
+          }
+          return res.redirect('/');
+        }
+        req.login(user, (loginErr) => {
+          if (loginErr) {
+            console.error('Discord OAuth session creation failed:', loginErr);
+            return res.redirect('/');
+          }
+          res.redirect(consumeOAuthRedirect(req));
+        });
+      },
+    )(req, res, next);
+  });
   router.get('/auth/logout', (req, res, next) => {
     req.logout((err) => {
       if (err) {

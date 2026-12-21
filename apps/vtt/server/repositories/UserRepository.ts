@@ -1,6 +1,13 @@
 import { BaseRepository, UserRecord, OAuthProfile } from './base.js';
 import { hashPassword, verifyPassword } from '../utils/auth.js';
 
+export class AccountDeactivatedError extends Error {
+  constructor(message = 'Account has been deactivated') {
+    super(message);
+    this.name = 'AccountDeactivatedError';
+  }
+}
+
 export class UserRepository extends BaseRepository {
   async getUserById(id: string): Promise<UserRecord | null> {
     const result = await this.pool.query<UserRecord>(
@@ -21,6 +28,13 @@ export class UserRepository extends BaseRepository {
   async findOrCreateUserByOAuth(profile: OAuthProfile): Promise<UserRecord> {
     const { email, name, avatarUrl, provider } = profile;
 
+    if (email) {
+      const existing = await this.getUserByEmail(email);
+      if (existing && existing.isActive === false) {
+        throw new AccountDeactivatedError();
+      }
+    }
+
     const result = await this.pool.query<UserRecord>(
       `INSERT INTO users (email, name, "displayName", bio, "avatarUrl", provider, preferences, "isActive", "lastLogin")
        VALUES ($1, $2, $2, NULL, $3, $4, '{}'::jsonb, TRUE, NOW())
@@ -28,12 +42,16 @@ export class UserRepository extends BaseRepository {
        SET name = COALESCE(EXCLUDED.name, users.name),
            "displayName" = COALESCE(EXCLUDED."displayName", users."displayName"),
            "avatarUrl" = EXCLUDED."avatarUrl",
-           "isActive" = TRUE,
            "lastLogin" = NOW(),
            "updatedAt" = NOW()
+       WHERE users."isActive" IS TRUE
        RETURNING *`,
       [email, name, avatarUrl, provider],
     );
+
+    if (!result.rows[0]) {
+      throw new AccountDeactivatedError();
+    }
 
     return result.rows[0];
   }
@@ -184,11 +202,33 @@ export class UserRepository extends BaseRepository {
     return result.rows[0].preferences;
   }
 
+  async purgeUserSessions(userId: string): Promise<number> {
+    try {
+      const result = await this.pool.query(
+        `DELETE FROM public."session"
+          WHERE sess #>> '{passport,user}' = $1
+             OR sess #>> '{guestUser,id}' = $1`,
+        [userId],
+      );
+      return result.rowCount ?? 0;
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        (error as { code?: unknown }).code === '42P01'
+      ) {
+        return 0;
+      }
+      throw error;
+    }
+  }
+
   async deactivateUser(userId: string): Promise<void> {
     await this.pool.query(
       'UPDATE users SET "isActive" = FALSE, "updatedAt" = NOW() WHERE id = $1',
       [userId],
     );
+    await this.purgeUserSessions(userId);
   }
 
   async validateLocalLogin(

@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { Pool, QueryResult } from 'pg';
-import { UserRepository } from '../../../../server/repositories/UserRepository.js';
+import {
+  AccountDeactivatedError,
+  UserRepository,
+} from '../../../../server/repositories/UserRepository.js';
 import { verifyPassword } from '../../../../server/utils/auth.js';
 
 vi.mock('../../../../server/utils/auth.js', async (importOriginal) => {
@@ -81,15 +84,89 @@ describe('UserRepository', () => {
     expect(prefs).toEqual(mockPrefs);
   });
 
-  it('should deactivate user', async () => {
-    pool.query.mockResolvedValueOnce({ rowCount: 1 } as QueryResult);
+  it('should deactivate user and purge their sessions', async () => {
+    pool.query
+      .mockResolvedValueOnce({ rowCount: 1 } as QueryResult)
+      .mockResolvedValueOnce({ rowCount: 2 } as QueryResult);
 
     await repository.deactivateUser('uuid-1');
 
-    expect(pool.query).toHaveBeenCalledWith(
+    expect(pool.query).toHaveBeenNthCalledWith(
+      1,
       'UPDATE users SET "isActive" = FALSE, "updatedAt" = NOW() WHERE id = $1',
-      ['uuid-1']
+      ['uuid-1'],
     );
+    expect(pool.query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('DELETE FROM public."session"'),
+      ['uuid-1'],
+    );
+  });
+
+  it('should purge sessions gracefully when the session table is missing (42P01)', async () => {
+    const missingTableError = Object.assign(new Error('relation "session" does not exist'), {
+      code: '42P01',
+    });
+    pool.query.mockRejectedValueOnce(missingTableError);
+
+    await expect(repository.purgeUserSessions('uuid-1')).resolves.toBe(0);
+  });
+
+  it('should refuse OAuth login for a deactivated account without reactivating it', async () => {
+    pool.query.mockResolvedValueOnce({
+      rows: [{ id: 'uuid-deactivated', email: 'ban@example.com', isActive: false }],
+    } as QueryResult);
+
+    await expect(
+      repository.findOrCreateUserByOAuth({
+        email: 'ban@example.com',
+        name: 'Banned User',
+        avatarUrl: null,
+        provider: 'google',
+      }),
+    ).rejects.toBeInstanceOf(AccountDeactivatedError);
+
+    expect(pool.query).toHaveBeenCalledTimes(1);
+  });
+
+  it('should never set isActive = TRUE in findOrCreateUserByOAuth ON CONFLICT clause', async () => {
+    const activeUser = {
+      id: 'uuid-active',
+      email: 'alice@example.com',
+      name: 'Alice',
+      isActive: true,
+    };
+    pool.query
+      .mockResolvedValueOnce({ rows: [activeUser] } as QueryResult) // getUserByEmail
+      .mockResolvedValueOnce({ rows: [activeUser] } as QueryResult); // upsert
+
+    await expect(
+      repository.findOrCreateUserByOAuth({
+        email: 'alice@example.com',
+        name: 'Alice',
+        avatarUrl: null,
+        provider: 'google',
+      }),
+    ).resolves.toEqual(activeUser);
+
+    const upsertSql = String(pool.query.mock.calls[1]?.[0]);
+    expect(upsertSql).not.toMatch(/DO UPDATE[\s\S]*"isActive"\s*=\s*TRUE/i);
+    expect(upsertSql).toContain('WHERE users."isActive" IS TRUE');
+  });
+
+  it('should throw AccountDeactivatedError if OAuth upsert returns no row due to concurrent deactivation', async () => {
+    pool.query
+      .mockResolvedValueOnce({ rows: [] } as QueryResult)
+      .mockResolvedValueOnce({ rows: [] } as QueryResult);
+
+    await expect(
+      repository.findOrCreateUserByOAuth({
+        email: 'race@example.com',
+        name: 'Race',
+        avatarUrl: null,
+        provider: 'google',
+      }),
+    ).rejects.toBeInstanceOf(AccountDeactivatedError);
   });
 
   it('should validate local login successfully', async () => {
