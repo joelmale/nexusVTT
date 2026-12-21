@@ -434,8 +434,17 @@ async function ensureScene(
   sceneIdOverride?: string,
   settings: MapSettings = {},
 ): Promise<PrepObjectRecord> {
+  const collidesWithNonSceneObject = Boolean(
+    sceneIdOverride &&
+      existingObjects.some(
+        (object) =>
+          object.id === sceneIdOverride && object.kind !== 'scene-template',
+      ),
+  );
   const sceneId =
-    sceneIdOverride || (await sourceUuid(`scene:${campaignId}:${sourceKey}`));
+    sceneIdOverride && !collidesWithNonSceneObject
+      ? sceneIdOverride
+      : await sourceUuid(`scene:${campaignId}:${sourceKey}`);
   const existing = existingObjects.find(
     (object) => object.kind === 'scene-template' && object.id === sceneId,
   );
@@ -555,6 +564,7 @@ export async function createSceneTemplateFromMap(
   if (input.mapImagePath && (!input.assetId || isBundledOrPathAssetId(assetId))) {
     const assetResponse = await request<{ assets: UserAsset[] }>(
       `/api/user/${encodeURIComponent(profile.id)}/assets`,
+      { cache: 'no-store' },
     );
     const uploaded = await ensureMapAsset(
       profile.id,
@@ -827,6 +837,7 @@ export async function publishSessionPlan(
   const [assetResponse, objectResponse] = await Promise.all([
     request<{ assets: UserAsset[] }>(
       `/api/user/${encodeURIComponent(profile.id)}/assets`,
+      { cache: 'no-store' },
     ),
     request<{ objects: PrepObjectRecord[] }>(
       `/api/campaigns/${campaignId}/prep/objects`,

@@ -872,4 +872,96 @@ describe('SessionPlan', () => {
       attachments: ['att-2'],
     });
   });
+
+  it('stores mapId instead of sceneTemplateId when selecting a campaign-map target', async () => {
+    const user = userEvent.setup();
+    const onStepsChange = vi.fn();
+    const mapId = '65bc5c98-67d4-49fc-b577-bdb52ef595b7';
+    const sceneTemplateId = '77777777-7777-4777-8777-777777777777';
+    const baseBundle = createEmptyBundle('camp-1', 'Test Campaign');
+    const bundle = {
+      ...baseBundle,
+      maps: [
+        {
+          id: mapId,
+          campaignId: 'camp-1',
+          title: 'Forest Checkpoint',
+          description: '',
+          imagePath: '/assets/defaults/base_maps/forest.webp',
+          locationIds: [],
+          layers: [],
+          pins: [],
+        },
+      ],
+      sceneTemplates: [
+        {
+          id: sceneTemplateId,
+          title: 'Harbor Docks Template',
+          backgroundAssetRef: { target: 'asset', assetId: 'asset-1' },
+        },
+      ],
+    };
+    const testModel: SessionPlanViewModel = {
+      ...model,
+      recentObjects: [
+        { id: mapId, subtitle: 'Map', title: 'Forest Checkpoint', type: 'scene' },
+        {
+          id: sceneTemplateId,
+          subtitle: 'Scene Template',
+          title: 'Harbor Docks Template',
+          type: 'scene',
+        },
+      ],
+      steps: [
+        {
+          body: 'Open the scene.',
+          command: 'open-scene',
+          durationMinutes: 10,
+          id: 'step-scene',
+          title: 'Arrival',
+          track: 'main',
+          visibility: 'shared',
+        },
+      ],
+    };
+
+    render(
+      <SessionPlan
+        bundle={bundle}
+        model={testModel}
+        onCapability={vi.fn()}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    const targetSelect = screen.getByRole('combobox', {
+      name: /Target entity for Arrival/i,
+    });
+    await user.selectOptions(targetSelect, mapId);
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: mapId,
+        mapId,
+        sceneTemplateId: undefined,
+      }),
+    ]);
+
+    await user.selectOptions(targetSelect, sceneTemplateId);
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: sceneTemplateId,
+        sceneTemplateId,
+        mapId: undefined,
+      }),
+    ]);
+
+    await user.selectOptions(targetSelect, '');
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: undefined,
+        mapId: undefined,
+        sceneTemplateId: undefined,
+      }),
+    ]);
+  });
 });

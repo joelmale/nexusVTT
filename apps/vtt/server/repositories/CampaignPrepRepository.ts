@@ -715,35 +715,47 @@ export class CampaignPrepRepository extends BaseRepository {
     revision: CampaignPrepObjectRevisionRecord;
   }> {
     return this.withTransaction(client, async (executor) => {
-      const objectResult = await executor.query<CampaignPrepObjectRecord>(
-        object.id
-          ? `INSERT INTO campaign_objects
-               (id, "campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-             RETURNING *`
-          : `INSERT INTO campaign_objects
-               ("campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
-             VALUES ($1, $2, $3, $4, $5, $6, $6)
-             RETURNING *`,
-        object.id
-          ? [
-              object.id,
-              object.campaignId,
-              object.kind,
-              object.title,
-              revision.revision,
-              object.status ?? 'draft',
-              object.createdBy,
-            ]
-          : [
-              object.campaignId,
-              object.kind,
-              object.title,
-              revision.revision,
-              object.status ?? 'draft',
-              object.createdBy,
-            ],
-      );
+      let objectResult;
+      try {
+        objectResult = await executor.query<CampaignPrepObjectRecord>(
+          object.id
+            ? `INSERT INTO campaign_objects
+                 (id, "campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+               RETURNING *`
+            : `INSERT INTO campaign_objects
+                 ("campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
+               VALUES ($1, $2, $3, $4, $5, $6, $6)
+               RETURNING *`,
+          object.id
+            ? [
+                object.id,
+                object.campaignId,
+                object.kind,
+                object.title,
+                revision.revision,
+                object.status ?? 'draft',
+                object.createdBy,
+              ]
+            : [
+                object.campaignId,
+                object.kind,
+                object.title,
+                revision.revision,
+                object.status ?? 'draft',
+                object.createdBy,
+              ],
+        );
+      } catch (error) {
+        if (
+          isUniqueViolation(error) &&
+          (error as { constraint?: unknown }).constraint ===
+            'campaign_objects_pkey'
+        ) {
+          throw new CampaignPrepRevisionConflictError(object.id ?? '', 0);
+        }
+        throw error;
+      }
       const createdObject = objectResult.rows[0];
       const createdRevision = await this.insertRevision(
         createdObject.id,

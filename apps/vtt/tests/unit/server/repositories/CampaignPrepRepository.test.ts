@@ -205,6 +205,40 @@ describe('CampaignPrepRepository', () => {
     expect(release).toHaveBeenCalledOnce();
   });
 
+  it('maps a campaign_objects_pkey unique violation to CampaignPrepRevisionConflictError', async () => {
+    const uniqueError = Object.assign(
+      new Error('duplicate key value violates unique constraint "campaign_objects_pkey"'),
+      { code: '23505', constraint: 'campaign_objects_pkey' },
+    );
+    clientQuery
+      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockRejectedValueOnce(uniqueError)
+      .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
+
+    await expect(
+      repository.createObject(
+        {
+          id: IDS.object,
+          campaignId: IDS.campaign,
+          kind: 'scene-template',
+          title: 'Forest Checkpoint',
+          createdBy: IDS.user,
+        },
+        {
+          revision: 1,
+          schemaVersion: 1,
+          data: { name: 'Forest Checkpoint' },
+          dependencies: [],
+          createdBy: IDS.user,
+          requestId: IDS.request,
+        },
+      ),
+    ).rejects.toBeInstanceOf(CampaignPrepRevisionConflictError);
+
+    expect(clientQuery).toHaveBeenLastCalledWith('ROLLBACK');
+    expect(release).toHaveBeenCalledOnce();
+  });
+
   it('creates a generated-ID object using a caller-owned transaction', async () => {
     const externalQuery = vi
       .fn()

@@ -867,4 +867,107 @@ describe('SessionPlanRoute conflicting save reconciliation (CS-INT-09)', () => {
         .length,
     ).toBeGreaterThanOrEqual(1);
   });
+
+  it('strips colliding campaign-map sceneTemplateId when publishing an open-scene step', async () => {
+    const user = userEvent.setup();
+    const mapId = '65bc5c98-67d4-49fc-b577-bdb52ef595b7';
+    vi.mocked(campaignPrepApi.fetchSessionPlanStatus).mockResolvedValue({
+      isActivated: false,
+      planId: '33333333-3333-4333-8333-333333333333',
+      published: false,
+      revision: 1,
+      status: 'draft',
+    });
+    vi.mocked(campaignPrepApi.publishSessionPlan).mockResolvedValueOnce({
+      plan: {
+        campaignId: '11111111-1111-4111-8111-111111111111',
+        createdAt: '2026-04-26T12:00:00Z',
+        currentRevision: 2,
+        id: '33333333-3333-4333-8333-333333333333',
+        kind: 'session-plan',
+        revision: 2,
+        status: 'ready',
+        title: 'Session 1 - Two-Writer Session',
+        updatedAt: '2026-04-26T12:00:00Z',
+      },
+      published: true,
+    } as unknown as Awaited<ReturnType<typeof campaignPrepApi.publishSessionPlan>>);
+
+    const planWithCollidingMap: import('@/demo/ashes-of-veyra/types').SessionPlan =
+      {
+        ...structuredClone(initialPlan),
+        steps: [
+          {
+            id: 'map-step-1',
+            order: 1,
+            kind: 'scene',
+            track: 'main',
+            title: 'Forest Checkpoint',
+            durationMinutes: 15,
+            visibility: 'shared',
+            body: 'Open map.',
+            objectId: mapId,
+            sceneTemplateId: mapId,
+          },
+        ],
+      };
+
+    const bundleWithMap: import('@/demo/fixture-registry').CampaignFixtureBundle =
+      {
+        ...makeServerBundle(planWithCollidingMap),
+        maps: [
+          {
+            id: mapId,
+            campaignId: '11111111-1111-4111-8111-111111111111',
+            title: 'Forest Checkpoint',
+            description: '',
+            imagePath: '/assets/defaults/base_maps/forest.webp',
+            locationIds: [],
+            layers: [],
+            pins: [],
+          },
+        ],
+      };
+
+    const controller: import('@/features/section-shell/bundleStore').ServerBundleStoreController =
+      {
+        load: vi.fn(async () => bundleWithMap),
+        getLatestBundle: () => bundleWithMap,
+        getSessionRevisions: () => ({
+          sessionRevision: 1,
+          planRevision: 1,
+          planId: '33333333-3333-4333-8333-333333333333',
+        }),
+        updateItem: vi.fn(async () => ({ ok: true, bundle: bundleWithMap })),
+        addItem: vi.fn(),
+        removeItem: vi.fn(),
+        restoreItem: vi.fn(),
+        getBacklinks: vi.fn(async () => []),
+        togglePin: vi.fn(),
+      };
+
+    renderServerRoute(controller);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /Session 1 - Two-Writer Session/i }),
+      ).toBeInTheDocument();
+    });
+
+    const publishButtons = screen.getAllByRole('button', {
+      name: /publish plan/i,
+    });
+    await user.click(publishButtons[0]!);
+
+    await waitFor(() => {
+      expect(campaignPrepApi.publishSessionPlan).toHaveBeenCalledTimes(1);
+    });
+    const sentInput = vi.mocked(campaignPrepApi.publishSessionPlan).mock
+      .calls[0]![0];
+    expect(sentInput.steps[0]).toMatchObject({
+      mapId,
+      mapImagePath: '/assets/defaults/base_maps/forest.webp',
+    });
+    expect(sentInput.steps[0]?.sceneTemplateId).toBeUndefined();
+  });
 });
