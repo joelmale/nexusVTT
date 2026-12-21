@@ -1,6 +1,7 @@
 import express, { Router, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
-import type { AppDeps } from '../deps.js';
+import { API_RATE_LIMIT, type AppDeps } from '../deps.js';
 import { auditEvent, ctx, sendError } from '../http/context.js';
 import { authorization, guard } from '../http/guard.js';
 import { generateTemporaryPassword, hashLocalPassword } from '../password.js';
@@ -100,6 +101,24 @@ function serializeUserSummary(user: ManagedUserSummary) {
 
 export function usersRouter(deps: AppDeps): Router {
   const router = Router();
+  const usersRateLimit = rateLimit({
+    windowMs: 60_000,
+    limit: API_RATE_LIMIT,
+    standardHeaders: false,
+    legacyHeaders: false,
+    validate: { keyGeneratorIpFallback: false, xForwardedForHeader: false },
+    keyGenerator: (req, res) => {
+      const context = ctx(res);
+      return context.admin
+        ? `s:${context.admin.session.idHash}`
+        : `ip:${context.sourceIp ?? req.ip ?? 'unknown'}`;
+    },
+    handler: (_req, res) => {
+      res.setHeader('Retry-After', '60');
+      sendError(res, 429, 'rate_limited');
+    },
+  });
+  router.use(usersRateLimit);
 
   router.get(
     '/users',

@@ -86,7 +86,7 @@ describe.skipIf(!hasDocker)('PostgreSQL (Docker)', () => {
     owner = new pg.Pool({ connectionString: ownerUrl });
     await owner.query(usersDdl());
     // A game table control-api must not be able to touch.
-    await owner.query('CREATE TABLE sessions (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), "gameState" JSONB)');
+    await owner.query('CREATE TABLE sessions (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), "primaryHostId" UUID, "gameState" JSONB)');
     const migration = readFileSync(MIGRATION, 'utf8');
     await owner.query(migration);
     await owner.query(migration); // idempotent
@@ -178,8 +178,14 @@ describe.skipIf(!hasDocker)('PostgreSQL (Docker)', () => {
       if (created.status !== 'created') return;
       const list = await store.listUsers({ search: 'managed', limit: 10, offset: 0 });
       expect(list.users).toHaveLength(1);
+      await owner.query('INSERT INTO sessions ("primaryHostId", "gameState") VALUES ($1, $2)', [
+        created.user.id,
+        '{}',
+      ]);
       const detail = await store.getUserDetail(created.user.id);
       expect(detail?.impact.campaignsOwned).toBe(0);
+      expect(detail?.impact.hostedSessions).toBe(1);
+      await owner.query('DELETE FROM sessions WHERE "primaryHostId" = $1', [created.user.id]);
       const reset = await store.resetLocalUserPassword(
         {
           userId: created.user.id,

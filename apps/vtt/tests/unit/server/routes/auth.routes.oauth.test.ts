@@ -209,6 +209,49 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
       expect(discordRes.location).toBe('https://app.example.test/home');
     });
 
+    it('supports all allowed internal prefixes with and without a valid FRONTEND_URL', async () => {
+      const { baseUrl } = await startApp();
+      for (const [input, expected] of [
+        ['/forge', '/forge'],
+        ['/lobby?tab=join', '/lobby?tab=join'],
+        ['/play/ABCD', '/play/ABCD'],
+        ['/dashboard', '/dashboard'],
+        ['/campaign-home', '/campaign-home'],
+        ['/admin', '/admin'],
+      ] as const) {
+        vi.stubEnv('FRONTEND_URL', '');
+        await fetch(`${baseUrl}/auth/google?returnTo=${encodeURIComponent(input)}`);
+        const relativeRes = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+        expect(relativeRes.status).toBe(302);
+        expect(relativeRes.location).toBe(expected);
+      }
+
+      vi.stubEnv('FRONTEND_URL', 'not-a-valid-url');
+      await fetch(`${baseUrl}/auth/discord?returnTo=${encodeURIComponent('/codex-dm/prep')}`);
+      const invalidOriginRes = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(invalidOriginRes.status).toBe(302);
+      expect(invalidOriginRes.location).toBe('/codex-dm/prep');
+    });
+
+    it('rejects disallowed prefixes, path traversal, backslashes, and control chars in returnTo', async () => {
+      vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
+      const { baseUrl } = await startApp();
+      for (const bad of [
+        '/evil',
+        '/codex-dm/../evil',
+        '/codex-dm/..',
+        '/codex-dm\\evil',
+        '/codex-dm/\nLocation:https://evil.example',
+        'https://evil.example/codex-dm',
+        '/',
+      ]) {
+        await fetch(`${baseUrl}/auth/discord?returnTo=${encodeURIComponent(bad)}`);
+        const res = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+        expect(res.status, bad).toBe(302);
+        expect(res.location, bad).toBe('https://app.example.test/home');
+      }
+    });
+
     it('redirects to the dashboard after a successful strategy exchange', async () => {
       vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
       const { baseUrl } = await startApp();
