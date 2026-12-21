@@ -107,6 +107,11 @@ export const KNOWN_NON_STARTUP_MIGRATIONS: NonStartupMigration[] = [
       'Control API standalone identity/roles migration executed separately by operator/control service',
   },
   {
+    fileName: '2026-12-21-add-control-plane-user-management.sql',
+    reason:
+      'Control API user management helper functions and least-privilege grants executed separately by operator/control service',
+  },
+  {
     fileName: '2026-09-24-add-encounter-runs.sql',
     reason:
       'Live combat execution encounter_runs table represented in schema.sql',

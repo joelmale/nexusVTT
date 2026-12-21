@@ -120,7 +120,7 @@ describe('browser security controls', () => {
       expect(body.recentAuthUntil).toBe(new Date(h.clock.now.getTime() - 60_000 + RECENT_AUTH_MS).toISOString());
       expect(body.csrfToken).toBe(s.csrfToken);
       expect(body.roles).toEqual(['auditor']);
-      expect(body.permissions).toEqual(['codex:read', 'audit:read', 'ops:read', 'assets:read', 'rules:read']);
+      expect(body.permissions).toEqual(['codex:read', 'audit:read', 'users:read', 'ops:read', 'assets:read', 'rules:read']);
     });
   });
 

@@ -198,6 +198,9 @@ export class DatabaseService {
   async updateUserPreferences(id: string, prefs: Record<string, unknown>) {
     return this.users.updateUserPreferences(id, prefs);
   }
+  async purgeUserSessions(id: string) {
+    return this.users.purgeUserSessions(id);
+  }
   async deactivateUser(id: string) {
     return this.users.deactivateUser(id);
   }

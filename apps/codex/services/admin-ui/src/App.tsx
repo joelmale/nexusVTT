@@ -12,6 +12,8 @@ import DatabaseExplorer from './pages/DatabaseExplorer'
 import Reader from './pages/Reader'
 import Logs from './pages/Logs'
 import Audit from './pages/Audit'
+import Users from './pages/Users'
+import UserDetail from './pages/UserDetail'
 import Administrators from './pages/Administrators'
 import AssetsList from './pages/assets/AssetsList'
 import AssetDetail from './pages/assets/AssetDetail'
@@ -74,6 +76,8 @@ function App() {
               <Route path="/logs" element={<RequirePermission action="viewOperations"><Logs /></RequirePermission>} />
               <Route path="/health" element={<Navigate to="/operations" replace />} />
               <Route path="/audit" element={<RequirePermission action="viewAudit"><Audit /></RequirePermission>} />
+              <Route path="/users" element={<RequirePermission action="viewUsers"><Users /></RequirePermission>} />
+              <Route path="/users/:id" element={<RequirePermission action="viewUsers"><UserDetail /></RequirePermission>} />
               <Route path="/administrators" element={<RequirePermission action="manageAdmins"><Administrators /></RequirePermission>} />
             </Routes>
           </Layout>

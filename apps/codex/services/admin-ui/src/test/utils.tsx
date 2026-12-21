@@ -23,11 +23,13 @@ export const ROLE_PERMISSIONS: Record<string, Permission[]> = {
     'rules:write',
     'rules:publish',
     'audit:read',
+    'users:read',
+    'users:manage',
     'admins:manage',
   ],
   content_editor: ['codex:read', 'codex:write', 'rules:read', 'rules:write', 'assets:read', 'assets:write'],
-  operator: ['codex:read', 'codex:operate', 'ops:read', 'assets:read', 'audit:read'],
-  auditor: ['codex:read', 'ops:read', 'rules:read', 'assets:read', 'audit:read'],
+  operator: ['codex:read', 'codex:operate', 'ops:read', 'assets:read', 'audit:read', 'users:read'],
+  auditor: ['codex:read', 'ops:read', 'rules:read', 'assets:read', 'audit:read', 'users:read'],
 }
 
 export function meWith(role: keyof typeof ROLE_PERMISSIONS, overrides: Partial<Me> = {}): Me {

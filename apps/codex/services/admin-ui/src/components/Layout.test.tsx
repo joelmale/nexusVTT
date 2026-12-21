@@ -16,10 +16,10 @@ function mainNavLabels() {
 
 describe('navigation by role', () => {
   it.each([
-    ['platform_admin', ['Documents', 'Rules', 'Assets', 'Operations', 'Settings', 'Audit', 'Administrators']],
+    ['platform_admin', ['Documents', 'Rules', 'Assets', 'Operations', 'Settings', 'Audit', 'Users', 'Administrators']],
     ['content_editor', ['Documents', 'Rules', 'Assets']],
-    ['operator', ['Documents', 'Assets', 'Operations', 'Audit']],
-    ['auditor', ['Documents', 'Rules', 'Assets', 'Operations', 'Audit']],
+    ['operator', ['Documents', 'Assets', 'Operations', 'Audit', 'Users']],
+    ['auditor', ['Documents', 'Rules', 'Assets', 'Operations', 'Audit', 'Users']],
   ] as const)('%s sees %j', (role, expected) => {
     renderPage(
       <Layout>

@@ -1,4 +1,5 @@
 import { Router, type Request, type RequestHandler } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import type { PassportStatic } from 'passport';
 import type { DatabaseService } from '../database.js';
 import { toAuthResponse } from '../utils/publicUser.js';
@@ -22,6 +23,14 @@ export function createAuthRouter({
   passport,
 }: AuthRouterDependencies): Router {
   const router = Router();
+  const authRateLimit = rateLimit({
+    windowMs: 60_000,
+    limit: 600,
+    standardHeaders: false,
+    legacyHeaders: false,
+    validate: { xForwardedForHeader: false },
+  });
+  router.use(authRateLimit);
 
   // Local account registration
   router.post('/auth/register', async (req, res) => {
@@ -121,7 +130,35 @@ export function createAuthRouter({
     oauthReturnTo?: string;
   };
 
-  const getSafeInternalReturnTo = (raw: unknown): string | undefined => {
+  type AllowedReturnPrefix =
+    | '/codex-dm'
+    | '/forge'
+    | '/lobby'
+    | '/play'
+    | '/dashboard'
+    | '/campaign-home'
+    | '/admin';
+
+  const toAllowedReturnPrefix = (
+    segment: string,
+  ): AllowedReturnPrefix | undefined => {
+    switch (segment) {
+      case '/codex-dm':
+      case '/forge':
+      case '/lobby':
+      case '/play':
+      case '/dashboard':
+      case '/campaign-home':
+      case '/admin':
+        return segment;
+      default:
+        return undefined;
+    }
+  };
+
+  const parseSafeInternalReturnTo = (
+    raw: unknown,
+  ): { prefix: AllowedReturnPrefix; rest: string } | undefined => {
     if (typeof raw !== 'string') return undefined;
     const trimmed = raw.trim();
     if (
@@ -135,15 +172,33 @@ export function createAuthRouter({
       const code = trimmed.charCodeAt(i);
       if (code < 32 || code === 127) return undefined;
     }
-    return trimmed;
+    const match = /^(\/[a-z-]+)(?:$|[/?#])/.exec(trimmed);
+    const prefix = match ? toAllowedReturnPrefix(match[1]) : undefined;
+    if (!prefix) return undefined;
+    let parsed: URL;
+    try {
+      parsed = new URL(trimmed, 'https://nexus.internal');
+    } catch {
+      return undefined;
+    }
+    if (
+      parsed.origin !== 'https://nexus.internal' ||
+      (parsed.pathname !== prefix && !parsed.pathname.startsWith(`${prefix}/`))
+    ) {
+      return undefined;
+    }
+    return {
+      prefix,
+      rest: `${parsed.pathname.slice(prefix.length)}${parsed.search}${parsed.hash}`,
+    };
   };
 
   const captureOAuthReturnTo: RequestHandler = (req, _res, next) => {
-    const safeReturnTo = getSafeInternalReturnTo(req.query.returnTo);
+    const safeReturnTo = parseSafeInternalReturnTo(req.query.returnTo);
     const session = req.session as OAuthSession | undefined;
     if (session) {
       if (safeReturnTo) {
-        session.oauthReturnTo = safeReturnTo;
+        session.oauthReturnTo = `${safeReturnTo.prefix}${safeReturnTo.rest}`;
       } else {
         delete session.oauthReturnTo;
       }
@@ -153,20 +208,20 @@ export function createAuthRouter({
 
   const consumeOAuthRedirect = (req: Request): string => {
     const session = req.session as OAuthSession | undefined;
-    const stored = getSafeInternalReturnTo(session?.oauthReturnTo);
+    const safe = parseSafeInternalReturnTo(session?.oauthReturnTo);
     if (session) {
       delete session.oauthReturnTo;
     }
-    if (stored) {
+    if (safe) {
       if (process.env.FRONTEND_URL) {
         try {
           const origin = new URL(process.env.FRONTEND_URL).origin;
-          return `${origin}${stored}`;
+          return `${origin}${safe.prefix}${safe.rest}`;
         } catch {
-          return stored;
+          return `${safe.prefix}${safe.rest}`;
         }
       }
-      return stored;
+      return `${safe.prefix}${safe.rest}`;
     }
     return (
       process.env.FRONTEND_URL ||
@@ -191,6 +246,11 @@ export function createAuthRouter({
         }
 
         if (!user) {
+          const message = (info as { message?: unknown } | undefined)?.message;
+          if (message === 'account_deactivated') {
+            console.warn('Google OAuth failed: account deactivated');
+            return res.redirect('/?oauthError=account_deactivated');
+          }
           console.warn('Google OAuth failed: no user returned', info);
           return res.redirect('/?oauthError=google_no_user');
         }
@@ -211,13 +271,32 @@ export function createAuthRouter({
     captureOAuthReturnTo,
     passport.authenticate('discord'),
   );
-  router.get(
-    '/auth/discord/callback',
-    passport.authenticate('discord', { failureRedirect: '/' }),
-    (req, res) => {
-      res.redirect(consumeOAuthRedirect(req));
-    },
-  );
+  router.get('/auth/discord/callback', (req, res, next) => {
+    passport.authenticate(
+      'discord',
+      (err: unknown, user: Express.User | false, info?: unknown) => {
+        if (err) {
+          console.error('Discord OAuth callback failed:', err);
+          return res.redirect('/');
+        }
+        if (!user) {
+          const message = (info as { message?: unknown } | undefined)?.message;
+          if (message === 'account_deactivated') {
+            console.warn('Discord OAuth failed: account deactivated');
+            return res.redirect('/?oauthError=account_deactivated');
+          }
+          return res.redirect('/');
+        }
+        req.login(user, (loginErr) => {
+          if (loginErr) {
+            console.error('Discord OAuth session creation failed:', loginErr);
+            return res.redirect('/');
+          }
+          res.redirect(consumeOAuthRedirect(req));
+        });
+      },
+    )(req, res, next);
+  });
   router.get('/auth/logout', (req, res, next) => {
     req.logout((err) => {
       if (err) {

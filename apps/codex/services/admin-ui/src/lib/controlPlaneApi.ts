@@ -76,6 +76,106 @@ export function revokeRole(userId: string, role: AdminRole): Promise<{ userId: s
   return controlJson(`${CONTROL_API_BASE}/administrators/revocations`, jsonRequest('POST', { userId, role }))
 }
 
+export const USER_PROVIDERS = ['google', 'discord', 'local', 'guest'] as const
+export type UserProvider = (typeof USER_PROVIDERS)[number]
+
+export interface ManagedUserSummary {
+  id: string
+  email: string | null
+  name: string
+  displayName: string | null
+  provider: string
+  isActive: boolean
+  lastLogin: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  roles: AdminRole[]
+}
+
+export interface UserImpactCounts {
+  campaignsOwned: number
+  charactersOwned: number
+  hostedSessions: number
+  activeVttSessions: number
+  activeAdminSessions: number
+}
+
+export interface ManagedUserDetail {
+  user: ManagedUserSummary & {
+    bio: string | null
+    avatarUrl: string | null
+    hasAdminIdentity: boolean
+  }
+  impact: UserImpactCounts
+}
+
+export interface ListUsersResponse {
+  users: ManagedUserSummary[]
+  totalCount: number
+  limit: number
+  offset: number
+}
+
+export function listUsers(
+  options: {
+    search?: string
+    provider?: UserProvider | ''
+    status?: 'active' | 'inactive' | ''
+    limit?: number
+    offset?: number
+  } = {},
+): Promise<ListUsersResponse> {
+  return controlJson(
+    `${CONTROL_API_BASE}/users${queryString({
+      search: options.search || undefined,
+      provider: options.provider || undefined,
+      status: options.status || undefined,
+      limit: options.limit,
+      offset: options.offset,
+    })}`,
+  )
+}
+
+export function getUserDetail(userId: string): Promise<ManagedUserDetail> {
+  return controlJson(`${CONTROL_API_BASE}/users/${encodeURIComponent(userId)}`)
+}
+
+export function createLocalUser(input: {
+  email: string
+  name: string
+  displayName?: string | null
+  password?: string
+}): Promise<{ user: ManagedUserSummary; generatedPassword?: string }> {
+  return controlJson(`${CONTROL_API_BASE}/users`, jsonRequest('POST', input))
+}
+
+export function updateUser(
+  userId: string,
+  input: { name?: string; displayName?: string | null; isActive?: boolean },
+): Promise<{ user: ManagedUserSummary; revokedSessions: { adminSessions: number; vttSessions: number } }> {
+  return controlJson(`${CONTROL_API_BASE}/users/${encodeURIComponent(userId)}`, jsonRequest('PATCH', input))
+}
+
+export function revokeUserSessions(
+  userId: string,
+): Promise<{ userId: string; adminSessions: number; vttSessions: number }> {
+  return controlJson(`${CONTROL_API_BASE}/users/${encodeURIComponent(userId)}/revoke-sessions`, { method: 'POST' })
+}
+
+export function resetUserPassword(
+  userId: string,
+  input: { password?: string } = {},
+): Promise<{ userId: string; generatedPassword?: string; adminSessions: number; vttSessions: number }> {
+  return controlJson(`${CONTROL_API_BASE}/users/${encodeURIComponent(userId)}/reset-password`, jsonRequest('POST', input))
+}
+
+export function deleteUser(
+  userId: string,
+  confirmation: { confirmEmail?: string; confirmUserId?: string },
+): Promise<{ deleted: true; userId: string; impact: UserImpactCounts }> {
+  return controlJson(`${CONTROL_API_BASE}/users/${encodeURIComponent(userId)}`, jsonRequest('DELETE', confirmation))
+}
+
 export type DatabaseDomain = 'vtt' | 'codex' | 'control' | 'other'
 
 export interface DatabaseTableSummary {
