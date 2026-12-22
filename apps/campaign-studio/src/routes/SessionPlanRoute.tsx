@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { useCapabilityNotice } from '@/features/capability-notice';
 import { resolveMapImage } from '@/features/map-preparation/buildMapPreparationModel';
 import { ConflictDialog } from '@/features/section-shell/ConflictDialog';
@@ -118,6 +119,7 @@ function SessionPlanContent({
   session,
 }: SessionPlanContentProps) {
   const { notifyCapability } = useCapabilityNotice();
+  const canActivate = canPublish && bundle?.campaignRole !== 'co-dm';
   const [persistedRevision, setPersistedRevision] = useState<number>();
   const [publishState, setPublishState] = useState<
     'idle' | 'publishing' | 'published' | 'error'
@@ -151,6 +153,13 @@ function SessionPlanContent({
   const [activateState, setActivateState] = useState<
     'idle' | 'activating' | 'activated' | 'error'
   >('idle');
+  const [activeActivationId, setActiveActivationId] = useState<string>();
+  const [pinnedRevision, setPinnedRevision] = useState<number>();
+  const [latestPublishedRevision, setLatestPublishedRevision] = useState<number>();
+  const [pendingRestartSteps, setPendingRestartSteps] = useState<
+    SessionStepViewModel[] | null
+  >(null);
+  const navigate = useNavigate();
 
   const activeModel = useMemo(() => {
     let resolved = model;
@@ -227,6 +236,9 @@ function SessionPlanContent({
         if (!mounted) return;
         if (editRevision.current > 0) return;
         setPlanId(status.planId);
+        if (typeof status.latestPublishedRevision === 'number') {
+          setLatestPublishedRevision(status.latestPublishedRevision);
+        }
         if (status.published && status.revision) {
           setPersistedRevision(status.revision);
           setPublishState('published');
@@ -236,7 +248,13 @@ function SessionPlanContent({
           );
           if (status.isActivated) {
             setActivateState('activated');
+            setActiveActivationId(status.activeActivationId);
+            setPinnedRevision(status.pinnedRevision ?? status.revision);
           }
+        } else if (status.isActivated) {
+          setActivateState('activated');
+          setActiveActivationId(status.activeActivationId);
+          setPinnedRevision(status.pinnedRevision);
         }
       } catch {
         // Unauthenticated or offline: keep initial draft state without blocking the UI
@@ -286,15 +304,46 @@ function SessionPlanContent({
           };
         }
         if (command === 'open-scene') {
-          if (step.mapAssetId || step.mapImagePath) return step;
-          const linkedMap = sourceBundle?.maps.find(
-            (item) => item.id === (step.mapId || step.objectId),
-          );
-          if (!linkedMap) return step;
+          const isSceneTemplate = (id?: string) =>
+            Boolean(
+              id && sourceBundle?.sceneTemplates.some((item) => item.id === id),
+            );
+          const candidateMapId =
+            step.mapId || step.objectId || step.sceneTemplateId;
+          const linkedMap =
+            candidateMapId && !isSceneTemplate(candidateMapId)
+              ? sourceBundle?.maps.find((item) => item.id === candidateMapId)
+              : undefined;
+          const stripCollidingSceneTemplate =
+            Boolean(
+              step.sceneTemplateId &&
+                !isSceneTemplate(step.sceneTemplateId) &&
+                sourceBundle?.maps.some(
+                  (item) => item.id === step.sceneTemplateId,
+                ),
+            );
+          if (step.mapAssetId || step.mapImagePath) {
+            return stripCollidingSceneTemplate
+              ? { ...step, sceneTemplateId: undefined }
+              : step;
+          }
+          if (!linkedMap) {
+            return stripCollidingSceneTemplate
+              ? { ...step, sceneTemplateId: undefined }
+              : step;
+          }
           return {
             ...step,
+            sceneTemplateId:
+              step.sceneTemplateId === linkedMap.id
+                ? undefined
+                : step.sceneTemplateId,
             mapId: linkedMap.id,
-            mapSettings: { grid: linkedMap.grid, lighting: linkedMap.lighting, fogPreset: linkedMap.fogPreset },
+            mapSettings: {
+              grid: linkedMap.grid,
+              lighting: linkedMap.lighting,
+              fogPreset: linkedMap.fogPreset,
+            },
             mapAssetId: linkedMap.imageAssetRef?.assetId,
             mapImagePath: resolveMapImage(linkedMap),
           };
@@ -351,6 +400,7 @@ function SessionPlanContent({
       setPublishState(unchanged ? 'published' : 'idle');
       setIsDirty(!unchanged);
       setPersistedRevision(result.plan.revision);
+      setLatestPublishedRevision(result.plan.revision);
       setPlanId(result.plan.id);
       setPublishMessage(
         `Published revision ${result.plan.revision} to Nexus VTT.`,
@@ -369,13 +419,7 @@ function SessionPlanContent({
     }
   }
 
-  async function activatePlan(steps: SessionStepViewModel[]) {
-    if (isDirty || isSaving || publishState !== 'published') {
-      setPublishMessage(
-        'Save and publish your changes before playing this plan.',
-      );
-      return;
-    }
+  async function executeActivation(steps: SessionStepViewModel[]) {
     const isRestart = activateState === 'activated';
     setActivateState('activating');
     setPublishMessage(
@@ -390,8 +434,11 @@ function SessionPlanContent({
         activationRequestId: activationRequest.current,
       });
       setActivateState('activated');
+      setActiveActivationId(result.activation.id);
+      setPinnedRevision(result.activation.planRevision);
       if (result.plan?.revision) {
         setPersistedRevision(result.plan.revision);
+        setLatestPublishedRevision(result.plan.revision);
       }
       setPublishMessage(
         isRestart
@@ -407,6 +454,36 @@ function SessionPlanContent({
           : 'The plan could not be activated.',
       );
     }
+  }
+
+  async function activatePlan(steps: SessionStepViewModel[]) {
+    if (!canActivate) {
+      setPublishMessage('Only the campaign owner can run this session plan.');
+      return;
+    }
+    if (isDirty || isSaving || publishState !== 'published') {
+      setPublishMessage(
+        'Save and publish your changes before playing this plan.',
+      );
+      return;
+    }
+    if (activateState === 'activated') {
+      setPendingRestartSteps(steps);
+      return;
+    }
+    await executeActivation(steps);
+  }
+
+  async function handleArchiveSession() {
+    if (!store?.editable) return;
+    const result = await store.updateItem('session', sessionId, {
+      status: 'archived',
+    });
+    if (!result.ok) {
+      setPublishMessage(result.error || 'Could not archive this session.');
+      return;
+    }
+    navigate(`${basePath}/sessions`);
   }
 
   function beginDraft() {
@@ -631,12 +708,17 @@ function SessionPlanContent({
     <>
       <SessionPlan
         activateState={activateState}
+        activeActivationId={activeActivationId}
         bundle={bundle}
+        campaignId={campaignId}
+        canActivate={canActivate}
         invalidStepId={invalidStepId}
         isDirty={isDirty}
         isSaving={isSaving}
+        latestPublishedRevision={latestPublishedRevision}
         model={activeModel}
-        onActivate={canPublish ? activatePlan : undefined}
+        onActivate={canActivate ? activatePlan : undefined}
+        onArchiveSession={store?.editable ? handleArchiveSession : undefined}
         onBeginDraft={beginDraft}
         onCapability={notifyCapability}
         onDirty={markDirty}
@@ -652,10 +734,23 @@ function SessionPlanContent({
             : undefined
         }
         persistedRevision={persistedRevision}
+        pinnedRevision={pinnedRevision}
         publishMessage={publishMessage}
         publishState={publishState}
         session={session}
         syncVersion={syncVersion}
+      />
+      <ConfirmDialog
+        confirmLabel="Restart run"
+        description="Starting a new run closes the active run sheet and starts over at step 1 in Nexus VTT."
+        onCancel={() => setPendingRestartSteps(null)}
+        onConfirm={() => {
+          const stepsToRun = pendingRestartSteps;
+          setPendingRestartSteps(null);
+          if (stepsToRun) void executeActivation(stepsToRun);
+        }}
+        open={pendingRestartSteps !== null}
+        title="Restart live session run?"
       />
       {pendingConflict && (
         <ConflictDialog

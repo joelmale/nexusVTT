@@ -504,18 +504,86 @@ describe('load + mapping round-trip', () => {
     expect(server.objects.get(added.id!)!.data.visibility).toBe('dm-only');
   });
 
-  it('maps scene templates and session plans from the list only', async () => {
-    server.put('scene-template', { id: 'st-1', title: 'Docks' });
+  it('loads scene templates with backgroundAssetRef and maps session plans from the list', async () => {
+    server.put('scene-template', {
+      id: 'st-1',
+      title: 'Docks',
+      backgroundAssetRef: { target: 'asset', assetId: 'asset-dock-bg' },
+    });
     server.put('session-plan', { id: 'sp-1', title: 'Session 1' }, 'ready');
     const bundle = await createServerBundleStore(CAMPAIGN).load();
-    expect(bundle.sceneTemplates).toEqual([{ id: 'st-1', title: 'Docks' }]);
+    expect(bundle.sceneTemplates).toEqual([
+      {
+        id: 'st-1',
+        title: 'Docks',
+        backgroundAssetRef: { target: 'asset', assetId: 'asset-dock-bg' },
+      },
+    ]);
     expect(bundle.sessions[0]).toMatchObject({
       id: 'sp-1',
       title: 'Session 1',
       status: 'planned',
     });
-    expect(server.calls.some((call) => call.path.endsWith('/st-1'))).toBe(
+  });
+
+  it('preserves previous pinnedIds when fetchPinnedObjectIds fails during reload', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    const first = await store.load();
+    expect(first.pinnedObjectIds).toEqual(['item-1', 'npc-1']);
+    server.failPins = true;
+    const second = await store.load();
+    expect(second.pinnedObjectIds).toEqual(['item-1', 'npc-1']);
+  });
+
+  it('preserves removed entries across load so restoreItem works, and prunes re-appeared live IDs', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+    const npc = await store.addItem('npc', { name: 'Removable NPC' });
+    expect(npc.ok).toBe(true);
+    const archived = await store.removeItem('npc', npc.id!);
+    expect(archived.ok).toBe(true);
+    // Focus reload while still archived should keep it restorable
+    await store.load();
+    const restored = await store.restoreItem('npc', npc.id!);
+    expect(restored.ok).toBe(true);
+    expect(store.getBundle().npcs.some((n) => n.id === npc.id)).toBe(true);
+
+    // Archive again, then simulate external restore before load() -> pruned from removed
+    await store.removeItem('npc', npc.id!);
+    server.objects.get(npc.id!)!.status = 'draft';
+    await store.load();
+    expect(store.getBundle().npcs.some((n) => n.id === npc.id)).toBe(true);
+    const secondRestore = await store.restoreItem('npc', npc.id!);
+    expect(secondRestore).toEqual({ ok: false, error: 'not-found' });
+  });
+
+  it('archives an orphan session-plan entry via removeItem("session", planId)', async () => {
+    server.put('session-plan', { id: 'sp-orphan', title: 'Orphan Plan' }, 'draft');
+    const store = createServerBundleStore(CAMPAIGN);
+    const loaded = await store.load();
+    expect(loaded.sessions.some((s) => s.id === 'sp-orphan')).toBe(true);
+    const removed = await store.removeItem('session', 'sp-orphan');
+    expect(removed).toEqual({ ok: true });
+    expect(store.getBundle().sessions.some((s) => s.id === 'sp-orphan')).toBe(
       false,
+    );
+    expect(server.objects.get('sp-orphan')!.status).toBe('archived');
+  });
+
+  it('persists handout.summary across save and reload', async () => {
+    const store = createServerBundleStore(CAMPAIGN);
+    await store.load();
+    const created = await store.addItem('handout', {
+      title: 'Torn Map',
+      summary: 'A stained parchment showing the east gate.',
+      content: ['Line one'],
+      folder: 'Maps',
+      audience: 'none',
+    });
+    expect(created.ok).toBe(true);
+    const reloaded = await createServerBundleStore(CAMPAIGN).load();
+    expect(reloaded.handouts.find((h) => h.id === created.id)?.summary).toBe(
+      'A stained parchment showing the east gate.',
     );
   });
 
@@ -1776,7 +1844,7 @@ describe('seedFromFixture', () => {
       });
     });
 
-    it('preserves session clue links to cloned note objects', async () => {
+    it('preserves session clue links to cloned secret or note objects', async () => {
       const fixture = getFixtureBundle(slug)!;
       const result = await seedFromFixture(slug);
       const seeded = await createServerBundleStore({
@@ -1784,7 +1852,11 @@ describe('seedFromFixture', () => {
         id: result.campaignId,
       }).load();
 
-      const createdNoteIds = new Set(seeded.notes.map((n) => n.id));
+      const validClueTargets = new Set(
+        (fixture.secrets ?? []).length > 0
+          ? seeded.secrets.map((s) => s.id)
+          : seeded.notes.map((n) => n.id),
+      );
       for (const sourceSession of fixture.sessions) {
         if (sourceSession.clueIds.length > 0) {
           const clonedSession = seeded.sessions.find(
@@ -1793,7 +1865,7 @@ describe('seedFromFixture', () => {
           expect(clonedSession).toBeDefined();
           expect(clonedSession!.clueIds.length).toBeGreaterThan(0);
           for (const clueId of clonedSession!.clueIds) {
-            expect(createdNoteIds.has(clueId)).toBe(true);
+            expect(validClueTargets.has(clueId)).toBe(true);
           }
         }
       }
@@ -1841,7 +1913,18 @@ describe('seedFromFixture', () => {
     );
     const orders = seeded.notes.map((n) => n.order);
     expect(orders).toEqual([...orders].sort((a, b) => a - b));
-    if (fixture.clues.length > 0) {
+    if ((fixture.secrets ?? []).length > 0) {
+      expect(
+        seeded.notes.some((note) => note.title.startsWith('Clues')),
+      ).toBe(false);
+      expect(
+        seeded.secrets.every(
+          (secret) =>
+            secret.revealed === false &&
+            secret.revealedInSessionId === undefined,
+        ),
+      ).toBe(true);
+    } else if (fixture.clues.length > 0) {
       const clueNotes = seeded.notes.filter((note) =>
         note.title.startsWith('Clues'),
       );
@@ -1850,6 +1933,69 @@ describe('seedFromFixture', () => {
         fixture.clues[0].title,
       );
     }
+  });
+
+  it('preserves map imagePath, stamps seeded link revisions, and only creates clue notes when secrets are absent (CSA-02)', async () => {
+    const registryMod = await import('../demo/fixture-registry/registry');
+    const fixture = getFixtureBundle('ashes-of-veyra')!;
+    const mentionedNpc = fixture.npcs[0];
+    const withMention = structuredClone(fixture);
+    withMention.notes.push({
+      id: 'note-with-mention',
+      campaignId: withMention.campaignId,
+      title: 'Lead Note',
+      body: `Speak with @[${mentionedNpc.name}](ref:${mentionedNpc.id}) about the ledger.`,
+      anchor: { type: 'campaign' },
+      audience: 'none',
+      color: 'yellow',
+      size: 'small',
+      order: 99,
+    });
+    const mentionSpy = vi
+      .spyOn(registryMod, 'getFixtureBundle')
+      .mockReturnValue(withMention);
+    const result = await seedFromFixture('ashes-of-veyra');
+    mentionSpy.mockRestore();
+    const seeded = await createServerBundleStore({
+      ...CAMPAIGN,
+      id: result.campaignId,
+    }).load();
+    const expectedMapPath = fixture.maps.find((m) => m.imagePath)?.imagePath;
+    if (expectedMapPath) {
+      expect(seeded.maps.some((m) => m.imagePath === expectedMapPath)).toBe(
+        true,
+      );
+    }
+    const seededNpc = seeded.npcs.find((n) => n.name === mentionedNpc.name);
+    expect(seededNpc).toBeDefined();
+    const linksWithRevision = [...server.objects.values()].flatMap((obj) =>
+      Array.isArray(obj.data.links)
+        ? (obj.data.links as Array<{ id?: string; revision?: number }>)
+        : [],
+    );
+    expect(linksWithRevision).toContainEqual(
+      expect.objectContaining({ id: seededNpc!.id, revision: 1 }),
+    );
+    expect(linksWithRevision.every((link) => link.revision === 1)).toBe(true);
+
+    server.objects.clear();
+    server.campaigns.length = 0;
+    const withoutSecrets = {
+      ...structuredClone(fixture),
+      secrets: [],
+    };
+    const spy = vi
+      .spyOn(registryMod, 'getFixtureBundle')
+      .mockReturnValue(withoutSecrets);
+    const fallbackResult = await seedFromFixture('ashes-of-veyra');
+    spy.mockRestore();
+    const fallbackSeeded = await createServerBundleStore({
+      ...CAMPAIGN,
+      id: fallbackResult.campaignId,
+    }).load();
+    expect(
+      fallbackSeeded.notes.some((note) => note.title.startsWith('Clues')),
+    ).toBe(true);
   });
 
   it('derives read-only fixture notes: lore private, handouts shared', () => {
@@ -2501,5 +2647,28 @@ describe('seedFromFixture', () => {
       notes: ['Original note'],
       steps: [expect.objectContaining({ title: 'Original Recap' })],
     });
+  });
+
+  it('propagates 2014 and 2024 edition consistently into campaign, ruleset, and catalog (CS-INT-08)', async () => {
+    const serverCampaigns = [
+      { ...CAMPAIGN, id: '11111111-1111-4111-8111-111111111111', edition: '2014' },
+      { ...CAMPAIGN, id: '22222222-2222-4222-8222-222222222222', edition: '2024' },
+    ];
+    for (const entry of serverCampaigns) {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const path = String(input);
+        if (path.endsWith('/prep/objects')) return json({ objects: [] });
+        if (path.endsWith('/prep/pins')) return json({ pinnedObjectIds: [] });
+        if (path.endsWith('/session-plans/active')) return json({}, 404);
+        throw new Error(`Unexpected path: ${path}`);
+      });
+      const bundle = await createServerBundleStore(entry).load();
+      expect(bundle.campaign.edition).toBe(entry.edition);
+      expect(bundle.catalog.edition).toBe(entry.edition);
+      expect(bundle.campaign.ruleset).toBe(
+        entry.edition === '2014' ? 'D&D 5e (2014)' : 'D&D 5e (2024)',
+      );
+      vi.restoreAllMocks();
+    }
   });
 });

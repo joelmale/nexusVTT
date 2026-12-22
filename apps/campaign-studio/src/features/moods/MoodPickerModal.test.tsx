@@ -184,7 +184,7 @@ describe('MoodPickerModal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('persists to campaign and syncs in-memory activeCampaign mood when "Save as campaign default" is checked', async () => {
+  it('persists to campaign, clears local override, and reloads campaign context when "Save as campaign default" is checked', async () => {
     const user = userEvent.setup();
     vi.mocked(updateCampaign).mockClear();
 
@@ -202,7 +202,51 @@ describe('MoodPickerModal', () => {
     await user.click(feywildBtn);
 
     expect(updateCampaign).toHaveBeenCalledWith('camp-test-1', { mood: 'feywild' });
-    expect(context.activeCampaign?.mood).toBe('feywild');
+    expect(context.reload).toHaveBeenCalled();
+    expect(values.get(getMoodStorageKey('camp-test-1'))).toBeUndefined();
+    expect(document.documentElement.getAttribute('data-mood')).toBe('feywild');
+  });
+
+  it('resets saveAsDefault and saveError when closing and reopening', async () => {
+    const user = userEvent.setup();
+    vi.mocked(updateCampaign).mockRejectedValueOnce(new Error('Network error'));
+
+    const { rerender, context, onClose } = renderModal({ isOpen: true });
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Save as campaign default for all players',
+    });
+    await user.click(checkbox);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Network error');
+
+    rerender(
+      <CampaignContext.Provider value={context}>
+        <MoodProvider
+          campaignId={context.activeCampaign?.id}
+          campaignMood={context.activeCampaign?.mood}
+          isEditable={!context.isDemoCampaign}
+        >
+          <MoodPickerModal isOpen={false} onClose={onClose} />
+        </MoodProvider>
+      </CampaignContext.Provider>,
+    );
+    rerender(
+      <CampaignContext.Provider value={context}>
+        <MoodProvider
+          campaignId={context.activeCampaign?.id}
+          campaignMood={context.activeCampaign?.mood}
+          isEditable={!context.isDemoCampaign}
+        >
+          <MoodPickerModal isOpen={true} onClose={onClose} />
+        </MoodProvider>
+      </CampaignContext.Provider>,
+    );
+
+    expect(
+      screen.getByRole('checkbox', {
+        name: 'Save as campaign default for all players',
+      }),
+    ).not.toBeChecked();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('does not display campaign default checkbox on demo campaigns', () => {

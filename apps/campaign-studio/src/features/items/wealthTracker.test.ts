@@ -105,5 +105,11 @@ describe('wealthTracker', () => {
       expect(evaluation.status).toBe('above');
       expect(evaluation.label).toContain('Abundant for Tier 2');
     });
+
+    it('defaults to party size 4 when partySize is 0 or negative (CSA-33)', () => {
+      const evaluation = evaluatePartyWealth(5000, 0, 5);
+      expect(evaluation.partySize).toBe(4);
+      expect(evaluation.range.minGp).toBe(800 * 4);
+    });
   });
 });

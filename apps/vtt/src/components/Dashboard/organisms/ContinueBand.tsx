@@ -7,8 +7,10 @@ import { RoleRibbon } from '../atoms/RoleRibbon';
 import { WaxSeal } from '../atoms/WaxSeal';
 import { RoomCodeInput, ROOM_CODE_LENGTH } from '../molecules/RoomCodeInput';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
-import { getTableAction } from '../tableAction';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
+import { canRunTable, getPrepBadges, getTableAction } from '../tableAction';
 import { formatRelative } from '@/utils/formatRelative';
+import BookOpen from 'lucide-react/dist/esm/icons/book-open';
 import Copy from 'lucide-react/dist/esm/icons/copy';
 import Check from 'lucide-react/dist/esm/icons/check';
 import Map from 'lucide-react/dist/esm/icons/map';
@@ -84,6 +86,7 @@ export const ContinueBand: React.FC<ContinueBandProps> = ({
   };
 
   const action = table ? getTableAction(table, 'band') : null;
+  const prepBadges = table && table.role === 'dm' ? getPrepBadges(table) : [];
   const playedLabel = table ? formatRelative(table.lastPlayedAt) : '';
   const online = table ? table.roster.filter((r) => r.online).length : 0;
 
@@ -211,22 +214,57 @@ export const ContinueBand: React.FC<ContinueBandProps> = ({
                   </div>
                 )}
 
+                {prepBadges.length > 0 && (
+                  <ul
+                    aria-label="Campaign prep status"
+                    className="flex flex-wrap items-center gap-1"
+                  >
+                    {prepBadges.map((badge) => (
+                      <li
+                        key={badge.kind}
+                        className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium border ${
+                          badge.kind === 'live'
+                            ? 'bg-emerald-900/10 text-emerald-900 border-emerald-700/30'
+                            : badge.kind === 'next-planned'
+                              ? 'bg-amber-900/10 text-amber-900 border-amber-700/30'
+                              : 'bg-[#8c6b4a]/10 text-[#362b21]/85 border-[#8c6b4a]/30'
+                        }`}
+                      >
+                        <span className="font-bold">{badge.label}</span>
+                        <span>{badge.detail}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
                 {onAction && (
-                  <div className="mt-1">
-                    <Button
-                      variant="bronze"
-                      onClick={() => onAction(table)}
-                      disabled={action.disabled}
-                      title={action.hint}
-                      icon={
-                        action.disabled ? undefined : (
-                          <Play size={12} className="fill-current" />
-                        )
-                      }
-                      className="text-xs"
-                    >
-                      {action.label}
-                    </Button>
+                  <div className="mt-1 flex flex-wrap items-center gap-2">
+                    {canRunTable(table) || table.role === 'player' ? (
+                      <Button
+                        variant="bronze"
+                        onClick={() => onAction(table)}
+                        disabled={action.disabled}
+                        title={action.hint}
+                        icon={
+                          action.disabled ? undefined : (
+                            <Play size={12} className="fill-current" />
+                          )
+                        }
+                        className="text-xs"
+                      >
+                        {action.label}
+                      </Button>
+                    ) : null}
+                    {table.role === 'dm' && (
+                      <a
+                        href={buildCampaignStudioUrl(table.id)}
+                        aria-label={`Prepare ${table.name} in Campaign Studio`}
+                        className="inline-flex items-center gap-1.5 rounded-sm border border-[#8c6b4a]/60 bg-[#f7f2e7] px-3 py-1.5 text-xs font-serif font-semibold text-[#362b21] hover:bg-[#8c6b4a]/15 transition-colors"
+                      >
+                        <BookOpen size={13} aria-hidden="true" />
+                        Prepare
+                      </a>
+                    )}
                   </div>
                 )}
               </div>

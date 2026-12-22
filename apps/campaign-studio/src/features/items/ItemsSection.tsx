@@ -109,9 +109,13 @@ export function ItemsSection() {
     : undefined;
 
   const compendiumEdition =
-    bundle.campaign?.edition === '2014' || bundle.catalog?.edition === '2014'
+    get('ruleset') === '2014'
       ? '2014'
-      : '2024';
+      : get('ruleset') === '2024'
+        ? '2024'
+        : bundle.campaign?.edition === '2014' || bundle.catalog?.edition === '2014'
+          ? '2014'
+          : '2024';
 
   const { catalog: compendiumCatalog } = useSrdCatalog(compendiumEdition);
 

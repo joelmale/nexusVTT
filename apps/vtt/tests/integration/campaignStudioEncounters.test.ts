@@ -309,5 +309,259 @@ describeIntegration(
         }),
       ).rejects.toMatchObject({ code: 'not-an-encounter' });
     });
+
+    it('lets owner and co-DM alternate materializing the same encounter while blocking cross-campaign collisions', async () => {
+      const coDm = await db.users.createLocalUser(
+        `co-dm-${Date.now()}@nexusvtt.test`,
+        'SafePassword123!',
+        'Encounter Co-DM',
+      );
+      await db.campaigns.addCampaignMember(
+        campaignId,
+        coDm.id,
+        'co-dm',
+        userId,
+      );
+
+      // Case 1: owner creates/materializes -> co-DM republishes/materializes -> owner republishes
+      const ownerEncounterId = randomUUID();
+      await authoring.create({
+        campaignId,
+        kind: 'encounter',
+        data: entry(
+          'encounter',
+          'Owner Pier Encounter',
+          {
+            composition: [
+              { name: 'Goblin', count: 1, monsterKey: GOBLIN.key },
+            ],
+          },
+          [],
+          ownerEncounterId,
+        ),
+        principalId: userId,
+        requestId: randomUUID(),
+      });
+      const rev1Owner = await materializer.materialize({
+        campaignId,
+        objectId: ownerEncounterId,
+        principalId: userId,
+        monsters: [GOBLIN],
+      });
+      expect(rev1Owner.encounterRef.revision).toBe(1);
+
+      const rev2CoDm = await materializer.materialize({
+        campaignId,
+        objectId: ownerEncounterId,
+        principalId: coDm.id,
+        monsters: [{ ...GOBLIN, hp: 11 }],
+      });
+      expect(rev2CoDm.encounterRef.revision).toBe(2);
+
+      const rev3Owner = await materializer.materialize({
+        campaignId,
+        objectId: ownerEncounterId,
+        principalId: userId,
+        monsters: [{ ...GOBLIN, hp: 13 }],
+      });
+      expect(rev3Owner.encounterRef.revision).toBe(3);
+
+      // Case 2: co-DM creates/materializes first -> owner materializes
+      const coDmEncounterId = randomUUID();
+      await authoring.create({
+        campaignId,
+        kind: 'encounter',
+        data: entry(
+          'encounter',
+          'Co-DM Ambush',
+          {
+            composition: [
+              { name: 'Ash Hound', count: 1, monsterKey: ASH_HOUND.key },
+            ],
+          },
+          [],
+          coDmEncounterId,
+        ),
+        principalId: coDm.id,
+        requestId: randomUUID(),
+      });
+      const rev1CoDm = await materializer.materialize({
+        campaignId,
+        objectId: coDmEncounterId,
+        principalId: coDm.id,
+        monsters: [ASH_HOUND],
+      });
+      expect(rev1CoDm.encounterRef.revision).toBe(1);
+
+      const rev2Owner = await materializer.materialize({
+        campaignId,
+        objectId: coDmEncounterId,
+        principalId: userId,
+        monsters: [{ ...ASH_HOUND, hp: 22 }],
+      });
+      expect(rev2Owner.encounterRef.revision).toBe(2);
+
+      // Cross-campaign library collision still throws forbidden
+      const otherCampaign = await db.createCampaign(userId, 'Other Campaign');
+      await db.libraryObjects.createObject(
+        {
+          ownerId: coDm.id,
+          campaignId: otherCampaign.id,
+          kind: 'encounter',
+          name: 'Other Campaign Encounter',
+        },
+        {
+          ruleset: {
+            system: 'dnd5e',
+            edition: '2014',
+            contentPackId: 'campaign-studio',
+            contentRevision: '1',
+            rulesRevision: '1',
+          },
+          data: {},
+        },
+        randomUUID(),
+      );
+      const foreignEncounterId = randomUUID();
+      await authoring.create({
+        campaignId,
+        kind: 'encounter',
+        data: entry(
+          'encounter',
+          'Blocked Encounter',
+          {
+            composition: [
+              { name: 'Goblin', count: 1, monsterKey: GOBLIN.key },
+            ],
+          },
+          [],
+          foreignEncounterId,
+        ),
+        principalId: userId,
+        requestId: randomUUID(),
+      });
+      // Simulate existing library object belonging to otherCampaign with foreignEncounterId
+      await db.libraryObjects.createObject(
+        {
+          ownerId: coDm.id,
+          campaignId: otherCampaign.id,
+          kind: 'encounter',
+          name: 'Foreign Encounter',
+        },
+        {
+          ruleset: {
+            system: 'dnd5e',
+            edition: '2014',
+            contentPackId: 'campaign-studio',
+            contentRevision: '1',
+            rulesRevision: '1',
+          },
+          data: {},
+        },
+        foreignEncounterId,
+      );
+      await expect(
+        materializer.materialize({
+          campaignId,
+          objectId: foreignEncounterId,
+          principalId: userId,
+          monsters: [GOBLIN],
+        }),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+    });
+
+    it('deploys encounter policies (fixed HP, group initiative, customName, faction) idempotently through DomainCommandService (CSA-29)', async () => {
+      const policyEncounterId = randomUUID();
+      await authoring.create({
+        campaignId,
+        kind: 'encounter',
+        data: entry(
+          'encounter',
+          'Policy Bridge Encounter',
+          {
+            hpPolicy: 'fixed',
+            initiativePolicy: 'group',
+            composition: [
+              {
+                name: 'Goblin',
+                count: 2,
+                monsterKey: GOBLIN.key,
+                customName: 'Bridge Lookout',
+                faction: 'neutral',
+                fixedHp: 19,
+              },
+            ],
+          },
+          [],
+          policyEncounterId,
+        ),
+        principalId: userId,
+        requestId: randomUUID(),
+      });
+
+      const materialized = await materializer.materialize({
+        campaignId,
+        objectId: policyEncounterId,
+        principalId: userId,
+        monsters: [GOBLIN],
+      });
+
+      const cmdId = randomUUID();
+      const command = {
+        commandId: cmdId,
+        protocolVersion: '1.0' as const,
+        campaignId,
+        issuerUserId: userId,
+        timestamp: TIMESTAMP,
+        expectedActorVersions: {},
+        payload: {
+          type: 'DeployEncounter' as const,
+          templateRef: materialized.encounterRef,
+          sceneId: randomUUID(),
+          anchorPosition: { x: 100, y: 200 },
+          hiddenFromPlayers: false,
+        },
+      };
+
+      const deployed = await db.domainCommands.execute(command, {
+        principalId: userId,
+        isDm: true,
+      });
+      expect(deployed.receipt.result.success).toBe(true);
+      const { encounterRunId, spawnedActorIds } = deployed.receipt.result
+        .data as {
+        encounterRunId: string;
+        spawnedActorIds: string[];
+      };
+
+      const actors = (await db.campaignActors.getActorsByCampaign(campaignId)).filter(
+        (actor) => spawnedActorIds.includes(actor.id),
+      );
+      expect(actors).toHaveLength(2);
+      expect(actors.map((a) => a.name).sort()).toEqual([
+        'Bridge Lookout #1',
+        'Bridge Lookout #2',
+      ]);
+      expect(actors[0]!.maxHp).toBe(19);
+      expect(actors[0]!.currentHp).toBe(19);
+      expect(actors[0]!.payload).toMatchObject({ faction: 'neutral' });
+
+      const run = await db.encounterRuns.getRunById(encounterRunId);
+      const parts = (run?.participants ?? []) as Array<{ initiativeRoll: number }>;
+      expect(parts).toHaveLength(2);
+      expect(parts[0]!.initiativeRoll).toBeGreaterThan(0);
+      expect(parts[0]!.initiativeRoll).toBe(parts[1]!.initiativeRoll);
+
+      // Exact-once replay on identical commandId
+      const replay = await db.domainCommands.execute(command, {
+        principalId: userId,
+        isDm: true,
+      });
+      expect(replay.duplicate).toBe(true);
+      const actorsAfterReplay = (
+        await db.campaignActors.getActorsByCampaign(campaignId)
+      ).filter((actor) => spawnedActorIds.includes(actor.id));
+      expect(actorsAfterReplay).toHaveLength(2);
+    });
   },
 );

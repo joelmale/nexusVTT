@@ -11,6 +11,8 @@ export interface RevealedHandout {
   title: string;
   /** Origin-relative image or plain-text path resolved by the server. */
   url?: string;
+  /** Server-validated player-facing text included for immediate display. */
+  publicText?: string;
   revealedAt: number;
 }
 
@@ -34,7 +36,8 @@ export const useHandoutFeedStore = create<HandoutFeedState>()((set) => ({
         handout,
         ...state.handouts.filter((h) => h.id !== handout.id),
       ].slice(0, MAX_HANDOUTS),
-      spotlightId: handout.url ? handout.id : state.spotlightId,
+      spotlightId:
+        handout.url || handout.publicText ? handout.id : state.spotlightId,
     })),
   openSpotlight: (id) => set({ spotlightId: id }),
   dismissSpotlight: () => set({ spotlightId: null }),
@@ -59,7 +62,17 @@ export function recordRevealedHandout(data: unknown): void {
     typeof data.url === 'string' && /^\/(?!\/)/.test(data.url)
       ? data.url
       : undefined;
+  const publicText =
+    typeof data.publicText === 'string' && data.publicText.trim()
+      ? data.publicText.trim()
+      : undefined;
   useHandoutFeedStore
     .getState()
-    .addHandout({ id, title, url, revealedAt: Date.now() });
+    .addHandout({
+      id,
+      title,
+      url,
+      ...(publicText ? { publicText } : {}),
+      revealedAt: Date.now(),
+    });
 }

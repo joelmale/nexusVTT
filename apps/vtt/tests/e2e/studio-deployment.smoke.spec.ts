@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from './support/diagnostics';
 import { createTestIdentity } from './support/testIdentity';
-import { openPanel } from './support/flows';
 import {
   hasManagedSmokeStack,
   killSmokeService,
@@ -218,9 +217,9 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
     await page
       .getByTestId('table-card')
       .filter({ hasText: name })
-      .getByRole('button', { name: 'Open Table', exact: true })
+      .getByRole('button', { name: 'Resume', exact: true })
       .click();
-    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}$/);
+    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}(?:\?|$)/);
     const roomCode = new URL(page.url()).pathname.split('/').at(-1)!;
     const playerPage = await playerContext.newPage();
     await playerPage.goto(`/play/${roomCode}`);
@@ -232,8 +231,8 @@ test('Studio publishes linked map, handout and encounter and runs their real VTT
       .getByRole('dialog', { name: 'Choose your character' })
       .getByRole('button', { name: 'Close', exact: true })
       .click();
-    await openPanel(page, 'Session Run Sheet');
     const panel = page.getByTestId('session-plan-panel');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
     await panel.getByText('Record outcome', { exact: true }).click();
     await panel
       .getByLabel('Private session outcome')
@@ -526,11 +525,11 @@ test('Studio publishes edited reveal-entry & encounter steps without reload and 
     await page
       .getByTestId('table-card')
       .filter({ hasText: name })
-      .getByRole('button', { name: 'Open Table', exact: true })
+      .getByRole('button', { name: 'Resume', exact: true })
       .click();
-    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}$/);
-    await openPanel(page, 'Session Run Sheet');
+    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}(?:\?|$)/);
     const panel = page.getByTestId('session-plan-panel');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
     const entryStepIdx = publishedPlan.steps.findIndex(
       (s) => s.type === 'open-entry' && s.entryRef.id === noteId,
     );
@@ -756,9 +755,9 @@ test('Studio map hex grid, lighting & full fog reach player on first frame and p
     await page
       .getByTestId('table-card')
       .filter({ hasText: name })
-      .getByRole('button', { name: 'Open Table', exact: true })
+      .getByRole('button', { name: 'Resume', exact: true })
       .click();
-    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}$/);
+    await expect(page).toHaveURL(/\/lobby\/game\/[A-Z0-9]{4}(?:\?|$)/);
     const roomCode = new URL(page.url()).pathname.split('/').at(-1)!;
 
     // Join second player client BEFORE activating the concealed scene
@@ -771,8 +770,8 @@ test('Studio map hex grid, lighting & full fog reach player on first frame and p
       .getByRole('button', { name: 'Close', exact: true })
       .click();
 
-    await openPanel(page, 'Session Run Sheet');
     const panel = page.getByTestId('session-plan-panel');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
     await panel
       .getByRole('button', {
         name: `Step ${sceneStepIdx + 1}: ${sceneStep.title}`,
@@ -851,5 +850,250 @@ test('Studio map hex grid, lighting & full fog reach player on first frame and p
     expect(diagnostics.pageErrors).toEqual([]);
   } finally {
     await Promise.all([playerContext.close(), identity.dispose()]);
+  }
+});
+
+test('Phase 4 connected journey: scoped Prepare on twin campaigns, Open/Resume, live revision badge, outcome retry & finish, and 390px drawer (CS-INT-05/06/07/12)', async ({
+  page,
+  context,
+  diagnostics,
+}) => {
+  test.skip(!hasManagedSmokeStack(), 'Requires disposable production stack.');
+  test.setTimeout(180_000);
+  const identity = await createTestIdentity(context);
+  try {
+    const sharedName = `Twin Journey ${Date.now()}`;
+    // Campaign A (remembered/older)
+    const createA = await context.request.post('/api/campaigns', {
+      data: { name: sharedName, edition: '2024' },
+    });
+    expect(createA.status()).toBe(201);
+    const { id: campaignAId } = (await createA.json()) as { id: string };
+    expect(campaignAId).toBeTruthy();
+
+    // Visit Home and create Campaign B with the exact same name via the modal
+    await page.goto('/campaign-home');
+    await expect(page.getByRole('heading', { name: 'My tables' })).toBeVisible();
+    await page.getByRole('button', { name: 'New campaign' }).click();
+    const createDialog = page.getByRole('dialog');
+    await createDialog.getByLabel('Campaign Name').fill(sharedName);
+    await createDialog.getByRole('button', { name: 'Create Campaign' }).click();
+
+    // Use explicit "Prepare first session" CTA -> must open Campaign B, never A
+    const prepareFirst = page.getByRole('link', {
+      name: 'Prepare first session',
+    });
+    await expect(prepareFirst).toBeVisible();
+    const prepHref = await prepareFirst.getAttribute('href');
+    expect(prepHref).toBeTruthy();
+    const campaignBId = prepHref!.match(/\/campaigns\/([^/]+)\//)?.[1];
+    expect(campaignBId).toBeTruthy();
+    expect(campaignBId).not.toBe(campaignAId);
+
+    // Seed Session 1 on Campaign B
+    const sessionId = randomUUID();
+    const planId = randomUUID();
+    const now = new Date().toISOString();
+
+    const sessCreate = await context.request.post(
+      `/api/campaigns/${campaignBId}/prep/objects`,
+      {
+        data: {
+          kind: 'session',
+          requestId: randomUUID(),
+          data: {
+            id: sessionId,
+            campaignId: campaignBId,
+            kind: 'session',
+            title: 'Journey Night 1',
+            revision: 1,
+            schemaVersion: 1,
+            visibility: 'dm-only',
+            links: [],
+            tags: [],
+            createdAt: now,
+            updatedAt: now,
+            content: {
+              format: 'lexical',
+              schemaVersion: 1,
+              value: {
+                root: { type: 'root', children: [] },
+                nexusStudio: {
+                  v: 1,
+                  fields: {
+                    number: 1,
+                    title: 'Journey Night 1',
+                    status: 'planned',
+                    summary: 'Unfinished teaser line',
+                    partyLevel: 3,
+                    tags: [],
+                    questIds: [],
+                    npcIds: [],
+                    factionIds: [],
+                    locationIds: [],
+                    encounterIds: [],
+                    clueIds: [],
+                    handoutIds: [],
+                    planId,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    );
+    expect(sessCreate.status(), await sessCreate.text()).toBe(201);
+
+    // Navigate via scoped Prepare link to Session Plan, author & publish initial plan, then activate
+    await page.goto(prepHref!);
+    await expect(page).toHaveURL(new RegExp(`/campaigns/${campaignBId}/`));
+    await page.goto(
+      `/codex-dm/campaigns/${campaignBId}/sessions/${sessionId}/plan`,
+    );
+    await page
+      .getByRole('button', { name: /Select Arrival at the current area/i })
+      .click();
+    await page
+      .getByRole('combobox', { name: 'Command for Arrival at the current area' })
+      .selectOption('reminder');
+    const publishResponsePromise = page.waitForResponse(
+      (res) => res.url().endsWith('/publish') && res.request().method() === 'POST',
+    );
+    const publishButtons = page.getByRole('button', {
+      name: /publish plan|publish changes/i,
+    });
+    await publishButtons.last().click();
+    const publishResponse = await publishResponsePromise;
+    expect(publishResponse.ok(), await publishResponse.text()).toBe(true);
+    const { plan: initialPublishedPlan } = (await publishResponse.json()) as {
+      plan: SessionPlan;
+    };
+    await expect(
+      page.getByRole('button', { name: 'Play in VTT' }).last(),
+    ).toBeEnabled();
+    await page.getByRole('button', { name: 'Play in VTT' }).last().click();
+
+    // Open table and run sheet without manual URL jump
+    const openTableLink = page
+      .getByRole('link', { name: /open table and run sheet/i })
+      .last();
+    await expect(openTableLink).toBeVisible();
+    await openTableLink.click();
+
+    const panel = page.getByTestId('session-plan-panel');
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(
+      panel.getByText(`Rev ${initialPublishedPlan.revision}`),
+    ).toBeVisible();
+
+    // Advance beat progress in VTT Run Sheet
+    await panel
+      .getByRole('button', { name: 'Complete & Next Beat', exact: true })
+      .click();
+    await expect(panel.getByText(/1 of 4 beats/i)).toBeVisible();
+
+    // Publish a newer revision in Studio while older run stays live -> Live r2 · Published r...
+    const activeRes = await context.request.get(
+      `/api/campaigns/${campaignBId}/session-plans/active`,
+    );
+    expect(activeRes.ok()).toBe(true);
+    const activePayload = (await activeRes.json()) as {
+      activation: { id: string; sessionPlanId: string; planRevision: number };
+    };
+    const liveRev = activePayload.activation.planRevision;
+
+    await page.goto(
+      `/codex-dm/campaigns/${campaignBId}/sessions/${sessionId}/plan`,
+    );
+    await expect(page.getByRole('link', { name: /open table and run sheet/i }).last()).toBeVisible();
+    await page.getByRole('button', { name: /create draft/i }).last().click();
+    await page.getByRole('button', { name: /add step/i }).first().click();
+    await page
+      .getByRole('button', { name: /publish changes/i })
+      .last()
+      .click();
+    const publishedText = page.getByText(
+      new RegExp(`Live r${liveRev} · Published r\\d+`),
+    );
+    await expect(publishedText.last()).toBeVisible();
+
+    // Also test 390px mobile drawer keyboard focus + Escape + VTT Home link
+    await page.setViewportSize({ width: 390, height: 900 });
+    const vttHomeLink = page.getByRole('link', { name: 'VTT Home' });
+    await expect(vttHomeLink).toBeVisible();
+    const menuBtn = page.getByRole('button', {
+      name: 'Open campaign navigation',
+    });
+    await menuBtn.click();
+    const drawerDialog = page.getByRole('dialog', {
+      name: 'Campaign navigation',
+    });
+    await expect(drawerDialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(drawerDialog).toBeHidden();
+    await expect(menuBtn).toBeFocused();
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Resume via Open table and run sheet -> preserves beat progress without creating second activation
+    await page
+      .getByRole('link', { name: /open table and run sheet/i })
+      .last()
+      .click();
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByText(`Rev ${liveRev}`)).toBeVisible();
+    await expect(panel.getByText(/1 of 4 beats/i)).toBeVisible();
+
+    // Dropped outcome write -> Save outcome and finish fails once, keeps text, retries cleanly -> reload preserves summary
+    await panel.getByText('Record outcome').click();
+    const outcomeText = 'Private fallout: Baron fled to Vallaki.';
+    await panel.getByLabel('Private session outcome').fill(outcomeText);
+
+    let failOnce = true;
+    await page.route(
+      `**/api/campaigns/${campaignBId}/prep/outcomes`,
+      async (route) => {
+        if (failOnce) {
+          failOnce = false;
+          await route.abort();
+        } else {
+          await route.continue();
+        }
+      },
+    );
+
+    await panel.getByRole('button', { name: 'Complete Session' }).click();
+    const saveAndFinish = panel.getByRole('button', {
+      name: 'Save outcome and finish',
+    });
+    await saveAndFinish.click();
+    await expect(panel.getByText(/Save unconfirmed/i)).toBeVisible();
+    await expect(panel.getByLabel('Private session outcome')).toHaveValue(
+      outcomeText,
+    );
+
+    await saveAndFinish.click();
+    const completedSummary = panel.getByTestId('completed-run-summary');
+    await expect(completedSummary).toBeVisible();
+    const reviewLink = completedSummary.getByRole('link', {
+      name: /review in studio/i,
+    });
+    await expect(reviewLink).toHaveAttribute(
+      'href',
+      expect.stringContaining(`/campaigns/${campaignBId}/notes?tab=inbox`),
+    );
+
+    await page.reload();
+    await expect(panel).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByTestId('completed-run-summary')).toBeVisible();
+
+    // Check Studio Inbox received private note and authored session remains uncompleted
+    await page.goto(
+      `/codex-dm/campaigns/${campaignBId}/notes?tab=inbox`,
+    );
+    await expect(page.getByText(outcomeText)).toBeVisible();
+    expect(diagnostics.pageErrors).toEqual([]);
+  } finally {
+    await identity.dispose();
   }
 });

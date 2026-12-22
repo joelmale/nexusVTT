@@ -1,12 +1,10 @@
-import { useMemo } from 'react';
-
 import type { CampaignFixtureBundle } from '@/demo/fixture-registry';
 
 import {
-  buildMonsterCatalog,
   editionOfBundle,
   partyLevelsOf,
   rateComposition,
+  useMonsterCatalog,
   type EncounterComponent,
 } from './monsterCatalog';
 
@@ -20,10 +18,7 @@ export function compositionOf(draft: Draft): EncounterComponent[] {
 
 /** Live difficulty from the draft composition against the current party. */
 export function useDraftRating(bundle: CampaignFixtureBundle, draft: Draft) {
-  const catalog = useMemo(
-    () => buildMonsterCatalog(bundle.homebrewMonsters),
-    [bundle.homebrewMonsters],
-  );
+  const { catalog } = useMonsterCatalog(bundle);
   const party = partyLevelsOf(bundle);
   const edition = editionOfBundle(bundle);
   const rating = rateComposition(compositionOf(draft), catalog, party, edition);

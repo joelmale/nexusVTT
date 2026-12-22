@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 
 import type {
+  CampaignDashboardRole,
   DashboardRole,
   DashboardSummary,
   HeroSummary,
@@ -15,6 +16,8 @@ interface TableRow {
   id: string;
   name: string;
   description: string | null;
+  edition?: string | null;
+  mode?: string | null;
   dmName: string;
   dmId: string;
   roomCode: string | null;
@@ -43,7 +46,7 @@ interface HeroRow {
 // The latest non-abandoned session decides status and roster; lastPlayedAt
 // spans every session of the campaign.
 const TABLE_COLUMNS = `
-  c.id, c.name, c.description, c."dmId", c."lastRoomCode" AS "roomCode",
+  c.id, c.name, c.description, c.edition, c.mode, c."dmId", c."lastRoomCode" AS "roomCode",
   COALESCE(dm."displayName", dm.name) AS "dmName",
   ls.id AS "latestSessionId", ls.status AS "latestStatus",
   (SELECT MAX(s."lastActivity") FROM sessions s WHERE s."campaignId" = c.id)
@@ -83,7 +86,9 @@ export class DashboardRepository extends BaseRepository {
          FROM campaigns c
          JOIN users dm ON dm.id = c."dmId"
          ${LATEST_SESSION}
-         WHERE c."dmId" = $1`,
+         LEFT JOIN campaign_members m
+           ON m."campaignId" = c.id AND m."userId" = $1
+         WHERE c."dmId" = $1 OR m."userId" IS NOT NULL`,
         [userId],
       ),
       this.pool.query<TableRow>(
@@ -99,7 +104,12 @@ export class DashboardRepository extends BaseRepository {
            ORDER BY s."lastActivity" DESC
            LIMIT 1
          ) mine ON TRUE
-         WHERE c."dmId" <> $1`,
+         WHERE c."dmId" <> $1
+           AND NOT EXISTS (
+             SELECT 1
+               FROM campaign_members cm
+              WHERE cm."campaignId" = c.id AND cm."userId" = $1
+           )`,
         [userId],
       ),
       this.pool.query<HeroRow>(
@@ -131,16 +141,18 @@ export class DashboardRepository extends BaseRepository {
     );
 
     const runs = runRows.rows.map((row) =>
-      this.toTable(row, 'dm', rosters, prep.get(row.id)),
+      this.toTable(row, 'dm', userId, rosters, prep.get(row.id)),
     );
     const joined = joinedRows.rows.map((row) =>
-      this.toTable(row, 'player', rosters),
+      this.toTable(row, 'player', userId, rosters),
     );
 
     // Most recent activity wins; ties keep DM tables first.
+    // Prep-only co-DM tables cannot launch the live table, so skip them in lastTable.
     let lastTable: DashboardSummary['lastTable'];
     let newest = 0;
     for (const table of [...runs, ...joined]) {
+      if (table.capabilities && !table.capabilities.canRunTable) continue;
       const at = table.lastPlayedAt ? Date.parse(table.lastPlayedAt) : 0;
       if (at > newest) {
         newest = at;
@@ -196,10 +208,22 @@ export class DashboardRepository extends BaseRepository {
   private toTable(
     row: TableRow,
     role: DashboardRole,
+    userId: string,
     rosters: Map<string, RosterRow[]>,
     prep?: TableSummary['prep'],
   ): TableSummary {
     const status = toStatus(row.latestStatus);
+    const isOwner = row.dmId === userId;
+    const campaignRole: CampaignDashboardRole | undefined =
+      role === 'dm' ? (isOwner ? 'owner' : 'co-dm') : undefined;
+    const edition =
+      row.edition === '2014' || row.edition === '2024'
+        ? row.edition
+        : undefined;
+    const mode =
+      row.mode === 'campaign' || row.mode === 'one-shot'
+        ? row.mode
+        : undefined;
     const roster: TableRosterEntry[] = (
       row.latestSessionId ? (rosters.get(row.latestSessionId) ?? []) : []
     )
@@ -216,6 +240,19 @@ export class DashboardRepository extends BaseRepository {
       name: row.name,
       description: row.description,
       role,
+      ...(campaignRole
+        ? {
+            campaignRole,
+            capabilities: {
+              canAuthorPrep: true,
+              canRunTable: isOwner,
+              canManageMembers: isOwner,
+              canDelete: isOwner,
+            },
+          }
+        : {}),
+      ...(edition ? { edition } : {}),
+      ...(mode ? { mode } : {}),
       dmName: row.dmName,
       roomCode: row.roomCode,
       status,

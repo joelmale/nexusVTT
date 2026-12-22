@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
+import { renderInSection } from '@/features/section-shell/testUtils';
+
 import type { MapPreparationViewModel } from './mapPreparationModels';
 import { MapPreparation } from './MapPreparation';
 
@@ -107,13 +109,12 @@ describe('MapPreparation', () => {
     ).toBeInTheDocument();
   });
 
-  it('toggles layers and sends planned map commands to the registry callback', async () => {
-    const user = userEvent.setup();
+  it('toggles layers, gates onCapability behind !editable, and supports map options menu (CSA-37)', async () => {
     const onCapability = vi.fn();
-    render(
-      <MemoryRouter>
-        <MapPreparation model={model} onCapability={onCapability} />
-      </MemoryRouter>,
+    const onRenameMap = vi.fn().mockResolvedValue(undefined);
+    const { user, rerender } = renderInSection(
+      <MapPreparation editable={false} model={model} onCapability={onCapability} />,
+      { path: '/demo/ashes-of-veyra/maps' },
     );
 
     await user.click(
@@ -124,6 +125,26 @@ describe('MapPreparation', () => {
     ).toBeNull();
     await user.click(screen.getByRole('button', { name: /add pin/i }));
     expect(onCapability).toHaveBeenCalledWith('map.pin.create');
+
+    onCapability.mockClear();
+    rerender(
+      <MapPreparation
+        editable={true}
+        model={model}
+        onCapability={onCapability}
+        onRenameMap={onRenameMap}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /add pin/i }));
+    expect(onCapability).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Open map options' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Rename map' }));
+    const titleInput = screen.getByLabelText('Map title');
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Renamed Pier Map');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(onRenameMap).toHaveBeenCalledWith('Renamed Pier Map');
   });
 
   it('edits pin label and saves changes via onSave callback', async () => {
@@ -372,5 +393,49 @@ describe('MapPreparation', () => {
     );
     expect(screen.queryByTestId('map-grid-overlay')).toBeNull();
     expect(screen.queryByTestId('map-fog-overlay')).toBeNull();
+  });
+
+  it('reassigns pins on layer delete, supports pin layer checkboxes, keyboard pin placement, and Escape drawer close (CSA-38)', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const multiLayerModel: MapPreparationViewModel = {
+      ...model,
+      layers: [
+        { id: 'locations', label: 'Locations', visible: true },
+        { id: 'hazards', label: 'Hazards', visible: true },
+      ],
+    };
+    render(
+      <MemoryRouter>
+        <MapPreparation model={multiLayerModel} onCapability={vi.fn()} onSave={onSave} />
+      </MemoryRouter>,
+    );
+
+    // Assign pin to Hazards layer
+    const hazardsCb = screen.getByLabelText('Assign pin to layer Hazards');
+    await user.click(hazardsCb);
+    expect(hazardsCb).toBeChecked();
+
+    // Delete Locations layer -> pin stays visible via Hazards (or fallback if only layer)
+    await user.click(screen.getByRole('button', { name: 'Delete layer Locations' }));
+    expect(
+      screen.getByRole('button', { name: 'Select Old Customs House' }),
+    ).toBeInTheDocument();
+
+    // Keyboard pin placement in add-pin mode
+    await user.click(screen.getByRole('button', { name: /add pin/i }));
+    const canvas = screen.getByLabelText(/press Enter or Space to place a pin/i);
+    canvas.focus();
+    await user.keyboard('{Enter}');
+    expect(
+      screen.getByRole('button', { name: 'Select Pin 3' }),
+    ).toBeInTheDocument();
+
+    // Open Details drawer and close with Escape
+    const detailsToggle = screen.getByRole('button', { name: 'Details' });
+    await user.click(detailsToggle);
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(detailsToggle).toHaveAttribute('aria-expanded', 'false');
   });
 });

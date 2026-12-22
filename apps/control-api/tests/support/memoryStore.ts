@@ -9,13 +9,23 @@ import type {
   AuditEventRecord,
   CompleteLoginInput,
   ControlStore,
+  CreateLocalUserResult,
   DatabaseRowsResult,
   DatabaseTableSchema,
   DatabaseTableSummary,
+  DeleteUserResult,
   GrantResult,
+  ListUsersOptions,
+  ListUsersResult,
+  ManagedUserDetail,
+  ManagedUserSummary,
+  ResetLocalUserPasswordResult,
   RevokeResult,
+  RevokeUserSessionsResult,
   SessionContext,
   SessionRecord,
+  UpdateUserResult,
+  UserImpactCounts,
 } from '../../src/store/types.js';
 import { redactRowData } from '../../src/store/pgStore.js';
 
@@ -35,6 +45,21 @@ interface RoleRow {
  */
 export class MemoryControlStore implements ControlStore {
   users = new Map<string, AdminUser>();
+  userMeta = new Map<
+    string,
+    {
+      bio: string | null;
+      avatarUrl: string | null;
+      lastLogin: Date | null;
+      createdAt: Date | null;
+      updatedAt: Date | null;
+      passwordHash?: string;
+      passwordSalt?: string;
+      passwordIterations?: number;
+    }
+  >();
+  vttSessions = new Map<string, number>();
+  impactOverrides = new Map<string, Partial<UserImpactCounts>>();
   identities = new Map<string, string>(); // userId -> subject
   sessions = new Map<string, SessionRecord>();
   roles: RoleRow[] = [];
@@ -52,6 +77,13 @@ export class MemoryControlStore implements ControlStore {
       isActive: partial.isActive ?? true,
     };
     this.users.set(user.id, user);
+    this.userMeta.set(user.id, {
+      bio: null,
+      avatarUrl: null,
+      lastLogin: new Date(),
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
     return user;
   }
 
@@ -184,7 +216,366 @@ export class MemoryControlStore implements ControlStore {
       }
       record.roles.push({ role: row.role, grantedAt: row.grantedAt, grantedBy: row.grantedBy });
     }
-    return [...byUser.values()].sort((a, b) => a.user.email.toLowerCase().localeCompare(b.user.email.toLowerCase()));
+      return [...byUser.values()].sort((a, b) => a.user.email.toLowerCase().localeCompare(b.user.email.toLowerCase()));
+  }
+
+  private async toManagedSummary(user: AdminUser): Promise<ManagedUserSummary> {
+    const meta = this.userMeta.get(user.id);
+    return {
+      id: user.id,
+      email: user.provider === 'guest' && user.email === '' ? null : user.email,
+      name: user.name,
+      displayName: user.displayName,
+      provider: user.provider,
+      isActive: user.isActive,
+      lastLogin: meta?.lastLogin ?? null,
+      createdAt: meta?.createdAt ?? null,
+      updatedAt: meta?.updatedAt ?? null,
+      roles: await this.getActiveRoles(user.id),
+    };
+  }
+
+  private countAdminSessions(userId: string): number {
+    let count = 0;
+    for (const session of this.sessions.values()) {
+      if (session.userId === userId) count++;
+    }
+    return count;
+  }
+
+  private deleteAdminSessionsCount(userId: string): number {
+    let count = 0;
+    for (const [hash, session] of this.sessions) {
+      if (session.userId === userId) {
+        this.sessions.delete(hash);
+        count++;
+      }
+    }
+    return count;
+  }
+
+  private revokeVttSessionsCount(userId: string): number {
+    const count = this.vttSessions.get(userId) ?? 0;
+    this.vttSessions.delete(userId);
+    return count;
+  }
+
+  private buildImpact(userId: string): UserImpactCounts {
+    const override = this.impactOverrides.get(userId);
+    return {
+      campaignsOwned: override?.campaignsOwned ?? 0,
+      charactersOwned: override?.charactersOwned ?? 0,
+      hostedSessions: override?.hostedSessions ?? 0,
+      activeVttSessions: this.vttSessions.get(userId) ?? override?.activeVttSessions ?? 0,
+      activeAdminSessions: this.countAdminSessions(userId),
+    };
+  }
+
+  async listUsers(options: ListUsersOptions): Promise<ListUsersResult> {
+    const search = options.search?.trim().toLowerCase();
+    const filtered: ManagedUserSummary[] = [];
+    for (const user of this.users.values()) {
+      if (options.provider && user.provider !== options.provider) continue;
+      if (options.status === 'active' && !user.isActive) continue;
+      if (options.status === 'inactive' && user.isActive) continue;
+      if (search) {
+        const hay = `${user.email} ${user.name} ${user.displayName ?? ''}`.toLowerCase();
+        if (!hay.includes(search)) continue;
+      }
+      filtered.push(await this.toManagedSummary(user));
+    }
+    filtered.sort((a, b) => {
+      const timeDiff = (b.createdAt?.getTime() ?? 0) - (a.createdAt?.getTime() ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return a.id.localeCompare(b.id);
+    });
+    return {
+      users: filtered.slice(options.offset, options.offset + options.limit),
+      totalCount: filtered.length,
+      limit: options.limit,
+      offset: options.offset,
+    };
+  }
+
+  async getUserDetail(userId: string): Promise<ManagedUserDetail | null> {
+    const user = this.users.get(userId);
+    if (!user) return null;
+    const meta = this.userMeta.get(userId);
+    return {
+      ...(await this.toManagedSummary(user)),
+      bio: meta?.bio ?? null,
+      avatarUrl: meta?.avatarUrl ?? null,
+      hasAdminIdentity: this.identities.has(userId),
+      impact: this.buildImpact(userId),
+    };
+  }
+
+  async createLocalUser(
+    input: {
+      email: string;
+      name: string;
+      displayName: string | null;
+      passwordHash: string;
+      passwordSalt: string;
+      passwordIterations: number;
+    },
+    audit: AuditDraft,
+  ): Promise<CreateLocalUserResult> {
+    for (const existing of this.users.values()) {
+      if (existing.email && existing.email.toLowerCase() === input.email.toLowerCase()) {
+        this.pushAudit({
+          ...audit,
+          resourceId: null,
+          outcome: 'conflict',
+          summary: { ...audit.summary, result: 'email_exists' },
+        });
+        return { status: 'email_exists' };
+      }
+    }
+    const now = new Date();
+    const user: AdminUser = {
+      id: randomUUID(),
+      email: input.email,
+      name: input.name,
+      displayName: input.displayName,
+      provider: 'local',
+      isActive: true,
+    };
+    this.users.set(user.id, user);
+    this.userMeta.set(user.id, {
+      bio: null,
+      avatarUrl: null,
+      lastLogin: null,
+      createdAt: now,
+      updatedAt: now,
+      passwordHash: input.passwordHash,
+      passwordSalt: input.passwordSalt,
+      passwordIterations: input.passwordIterations,
+    });
+    this.pushAudit({
+      ...audit,
+      resourceId: user.id,
+      outcome: 'success',
+      summary: { ...audit.summary, result: 'created' },
+    });
+    return { status: 'created', user: await this.toManagedSummary(user) };
+  }
+
+  async updateUser(
+    input: {
+      userId: string;
+      actorUserId: string;
+      name?: string;
+      displayName?: string | null;
+      isActive?: boolean;
+    },
+    audit: AuditDraft,
+  ): Promise<UpdateUserResult> {
+    const user = this.users.get(input.userId);
+    if (!user) {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'failure',
+        summary: { ...audit.summary, result: 'not_found' },
+      });
+      return { status: 'not_found' };
+    }
+    const previousActive = user.isActive;
+    if (input.isActive === false) {
+      if (input.userId === input.actorUserId) {
+        this.pushAudit({
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'conflict',
+          summary: { ...audit.summary, result: 'self_deactivation_forbidden' },
+        });
+        return { status: 'self_deactivation_forbidden' };
+      }
+      const roles = await this.getActiveRoles(user.id);
+      if (roles.includes('platform_admin')) {
+        const others = this.roles.filter(
+          (r) =>
+            r.role === 'platform_admin' &&
+            r.revokedAt === null &&
+            r.userId !== user.id &&
+            this.users.get(r.userId)?.isActive === true,
+        );
+        if (others.length === 0) {
+          this.pushAudit({
+            ...audit,
+            resourceId: input.userId,
+            outcome: 'conflict',
+            summary: { ...audit.summary, result: 'last_platform_admin' },
+          });
+          return { status: 'last_platform_admin' };
+        }
+      }
+    }
+    if (input.name !== undefined) user.name = input.name;
+    if (input.displayName !== undefined) user.displayName = input.displayName;
+    if (input.isActive !== undefined) user.isActive = input.isActive;
+    const meta = this.userMeta.get(user.id);
+    if (meta) meta.updatedAt = new Date();
+
+    let adminSessions = 0;
+    let vttSessions = 0;
+    if (input.isActive === false) {
+      adminSessions = this.deleteAdminSessionsCount(user.id);
+      vttSessions = this.revokeVttSessionsCount(user.id);
+    }
+    this.pushAudit({
+      ...audit,
+      resourceId: user.id,
+      outcome: 'success',
+      summary: {
+        ...audit.summary,
+        previousActive,
+        nextActive: user.isActive,
+        adminSessions,
+        vttSessions,
+        result: 'updated',
+      },
+    });
+    return {
+      status: 'updated',
+      user: await this.toManagedSummary(user),
+      revokedSessions: { adminSessions, vttSessions },
+    };
+  }
+
+  async revokeUserSessions(
+    input: { userId: string },
+    audit: AuditDraft,
+  ): Promise<RevokeUserSessionsResult> {
+    if (!this.users.has(input.userId)) {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'failure',
+        summary: { ...audit.summary, result: 'not_found' },
+      });
+      return { status: 'not_found' };
+    }
+    const adminSessions = this.deleteAdminSessionsCount(input.userId);
+    const vttSessions = this.revokeVttSessionsCount(input.userId);
+    this.pushAudit({
+      ...audit,
+      resourceId: input.userId,
+      outcome: 'success',
+      summary: { ...audit.summary, adminSessions, vttSessions, result: 'revoked' },
+    });
+    return { status: 'revoked', adminSessions, vttSessions };
+  }
+
+  async resetLocalUserPassword(
+    input: {
+      userId: string;
+      passwordHash: string;
+      passwordSalt: string;
+      passwordIterations: number;
+    },
+    audit: AuditDraft,
+  ): Promise<ResetLocalUserPasswordResult> {
+    const user = this.users.get(input.userId);
+    if (!user) {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'failure',
+        summary: { ...audit.summary, result: 'not_found' },
+      });
+      return { status: 'not_found' };
+    }
+    if (user.provider !== 'local') {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'conflict',
+        summary: { ...audit.summary, provider: user.provider, result: 'not_local_user' },
+      });
+      return { status: 'not_local_user' };
+    }
+    const meta = this.userMeta.get(user.id);
+    if (meta) {
+      meta.passwordHash = input.passwordHash;
+      meta.passwordSalt = input.passwordSalt;
+      meta.passwordIterations = input.passwordIterations;
+      meta.updatedAt = new Date();
+    }
+    const adminSessions = this.deleteAdminSessionsCount(user.id);
+    const vttSessions = this.revokeVttSessionsCount(user.id);
+    this.pushAudit({
+      ...audit,
+      resourceId: user.id,
+      outcome: 'success',
+      summary: { ...audit.summary, adminSessions, vttSessions, result: 'reset' },
+    });
+    return { status: 'reset', adminSessions, vttSessions };
+  }
+
+  async deleteUser(
+    input: { userId: string; actorUserId: string },
+    audit: AuditDraft,
+  ): Promise<DeleteUserResult> {
+    if (input.userId === input.actorUserId) {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'conflict',
+        summary: { ...audit.summary, result: 'self_deletion_forbidden' },
+      });
+      return { status: 'self_deletion_forbidden' };
+    }
+    const user = this.users.get(input.userId);
+    if (!user) {
+      this.pushAudit({
+        ...audit,
+        resourceId: input.userId,
+        outcome: 'failure',
+        summary: { ...audit.summary, result: 'not_found' },
+      });
+      return { status: 'not_found' };
+    }
+    const roles = await this.getActiveRoles(user.id);
+    if (roles.includes('platform_admin')) {
+      const others = this.roles.filter(
+        (r) =>
+          r.role === 'platform_admin' &&
+          r.revokedAt === null &&
+          r.userId !== user.id &&
+          this.users.get(r.userId)?.isActive === true,
+      );
+      if (others.length === 0) {
+        this.pushAudit({
+          ...audit,
+          resourceId: input.userId,
+          outcome: 'conflict',
+          summary: { ...audit.summary, result: 'last_platform_admin' },
+        });
+        return { status: 'last_platform_admin' };
+      }
+    }
+    const impact = this.buildImpact(user.id);
+    this.revokeVttSessionsCount(user.id);
+    this.deleteAdminSessionsCount(user.id);
+    this.roles = this.roles.filter((r) => r.userId !== user.id);
+    this.identities.delete(user.id);
+    this.users.delete(user.id);
+    this.userMeta.delete(user.id);
+    this.pushAudit({
+      ...audit,
+      resourceId: user.id,
+      outcome: 'success',
+      summary: {
+        ...audit.summary,
+        targetEmail: user.provider === 'guest' && user.email === '' ? null : user.email,
+        provider: user.provider,
+        impact,
+        result: 'deleted',
+      },
+    });
+    return { status: 'deleted', userId: user.id, impact };
   }
 
   async listAuditEvents(options: { limit: number; beforeId?: string }): Promise<AuditEventRecord[]> {

@@ -1,11 +1,26 @@
 import type {
+  ActiveRunSummary,
+  CampaignDashboardRole,
   DashboardRole,
+  EditedSessionSummary,
+  PlannedSessionSummary,
+  TableCapabilities,
   TableRosterEntry,
   TablePrepSummary,
   TableStatus,
 } from '../../../shared/dashboard';
 
-export type { DashboardRole, TableRosterEntry, TablePrepSummary, TableStatus };
+export type {
+  ActiveRunSummary,
+  CampaignDashboardRole,
+  DashboardRole,
+  EditedSessionSummary,
+  PlannedSessionSummary,
+  TableCapabilities,
+  TableRosterEntry,
+  TablePrepSummary,
+  TableStatus,
+};
 
 /** One table (a campaign the user runs or has joined) as the cards render it. */
 export interface TableRecord {
@@ -14,6 +29,10 @@ export interface TableRecord {
   /** Empty string when the campaign has no description. */
   subtitle: string;
   role: DashboardRole;
+  campaignRole?: CampaignDashboardRole;
+  capabilities?: TableCapabilities;
+  edition?: '2014' | '2024';
+  mode?: 'campaign' | 'one-shot';
   dmName: string;
   roomCode: string | null;
   status: TableStatus;

@@ -108,7 +108,8 @@ describe('playerViewModel', () => {
       const res = filterPlayerViewItem(item);
       expect(res.visibility).toBe('revealed');
       expect(res.name).toBe('Cloak of Elvenkind');
-      expect(res.rarityDisplay).toBe('uncommon');
+      expect(res.rarityDisplay).toBe('Uncommon');
+      expect(res.subtitle).toBe('Wondrous item · Uncommon');
       expect(res.mechanics).toBe('Advantage on Stealth checks.');
       expect(res.isMagicRevealed).toBe(true);
       expect(res.canViewStats).toBe(true);

@@ -7,6 +7,7 @@ export type FixtureId = string;
 export interface SceneTemplateRef {
   id: FixtureId;
   title: string;
+  backgroundAssetRef?: { target: 'asset'; assetId: string };
 }
 
 export interface CampaignAct {

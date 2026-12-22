@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AlertCircle from 'lucide-react/dist/esm/icons/alert-circle';
 import BookOpen from 'lucide-react/dist/esm/icons/book-open';
 import Check from 'lucide-react/dist/esm/icons/check';
@@ -31,41 +31,24 @@ import {
   CampaignPrepRequestError,
 } from '@/services/campaignPrepClient';
 import { useGameStore } from '@/stores/gameStore';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
 import styles from './SessionPlanPanel.module.css';
 
-function RecordOutcome({ activation }: { activation: SessionPlanActivation }) {
-  const [text, setText] = useState('');
-  const [status, setStatus] = useState('');
-  const [pending, setPending] = useState(false);
-  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
-  async function save() {
-    if (pending || !text.trim()) return;
-    setPending(true);
-    try {
-      const response = await fetch(
-        '/api/campaigns/' + activation.campaignId + '/prep/outcomes',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            requestId,
-            activationId: activation.id,
-            text,
-          }),
-        },
-      );
-      if (!response.ok) throw new Error();
-      setStatus('Saved privately to Studio Inbox.');
-      setText('');
-      setRequestId(crypto.randomUUID());
-    } catch {
-      setStatus('Save unconfirmed. Check the active session and retry.');
-    } finally {
-      setPending(false);
-    }
-  }
+function RecordOutcome({
+  text,
+  status,
+  pending,
+  onTextChange,
+  onSave,
+}: {
+  text: string;
+  status: string;
+  pending: boolean;
+  onTextChange: (nextText: string) => void;
+  onSave: () => Promise<boolean>;
+}) {
   return (
-    <details>
+    <details open={Boolean(text.trim() || status)}>
       <summary>Record outcome</summary>
       <label>
         Private session outcome
@@ -73,24 +56,32 @@ function RecordOutcome({ activation }: { activation: SessionPlanActivation }) {
           value={text}
           disabled={pending}
           maxLength={4000}
-          onChange={(e) => {
-            setText(e.target.value);
-            setRequestId(crypto.randomUUID());
-            setStatus('');
-          }}
+          onChange={(e) => onTextChange(e.target.value)}
         />
       </label>
       <button
         className={styles.actionBtnPrimary}
         type="button"
         disabled={pending || !text.trim()}
-        onClick={() => void save()}
+        onClick={() => void onSave()}
       >
         {pending ? 'Saving…' : 'Save to Studio Inbox'}
       </button>
       <span role="status">{status}</span>
     </details>
   );
+}
+
+const LAST_ACTIVATION_STORAGE_PREFIX = 'nexus-vtt:last-activation:';
+
+function lastActivationStorageKey(campaignId: string, sessionId: string) {
+  return `${LAST_ACTIVATION_STORAGE_PREFIX}${campaignId}:${sessionId}`;
+}
+
+function readUrlActivationId(): string | null {
+  if (typeof window === 'undefined') return null;
+  const raw = new URLSearchParams(window.location.search).get('activationId');
+  return raw && raw.trim() ? raw.trim() : null;
 }
 
 function isValidCampaignId(id: unknown): id is string {
@@ -155,6 +146,31 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
   const [activeTrackTab, setActiveTrackTab] = useState<'timeline' | 'parallel'>(
     'timeline',
   );
+  const [outcomeText, setOutcomeText] = useState('');
+  const [outcomeStatus, setOutcomeStatus] = useState('');
+  const [outcomePending, setOutcomePending] = useState(false);
+  const [outcomeRequestId, setOutcomeRequestId] = useState(() =>
+    crypto.randomUUID(),
+  );
+  const [finishPromptOpen, setFinishPromptOpen] = useState(false);
+  const prevActivationIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const currentId = activation?.id ?? null;
+    if (
+      prevActivationIdRef.current !== null &&
+      prevActivationIdRef.current !== currentId
+    ) {
+      setActionFeedback({});
+      setDeployedEncounters({});
+      setProgressError(null);
+      setFinishPromptOpen(false);
+      setOutcomeText('');
+      setOutcomeStatus('');
+      setOutcomeRequestId(crypto.randomUUID());
+    }
+    prevActivationIdRef.current = currentId;
+  }, [activation?.id]);
 
   const fetchActivePlan = useCallback(async () => {
     setLoading(true);
@@ -213,11 +229,43 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
         return;
       }
 
-      const data = await campaignPrepClient.getActiveSessionPlan(
-        targetCampaignId,
-        sessionId,
-      );
+      const explicitActivationId = readUrlActivationId();
+      let data =
+        explicitActivationId &&
+        typeof campaignPrepClient.getSessionPlanActivation === 'function'
+          ? await campaignPrepClient.getSessionPlanActivation(
+              targetCampaignId,
+              explicitActivationId,
+            )
+          : null;
+      if (!data) {
+        data = await campaignPrepClient.getActiveSessionPlan(
+          targetCampaignId,
+          sessionId,
+        );
+      }
+      if (
+        !data &&
+        typeof window !== 'undefined' &&
+        typeof campaignPrepClient.getSessionPlanActivation === 'function'
+      ) {
+        const rememberedId = window.sessionStorage.getItem(
+          lastActivationStorageKey(targetCampaignId, sessionId),
+        );
+        if (rememberedId) {
+          data = await campaignPrepClient.getSessionPlanActivation(
+            targetCampaignId,
+            rememberedId,
+          );
+        }
+      }
       if (data) {
+        if (typeof window !== 'undefined') {
+          window.sessionStorage.setItem(
+            lastActivationStorageKey(data.activation.campaignId, sessionId),
+            data.activation.id,
+          );
+        }
         setActivation(data.activation);
         setPlan(data.plan);
         setActiveCampaignId(data.activation.campaignId);
@@ -587,7 +635,37 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
     }
   };
 
-  const handleSessionStatus = async () => {
+  const saveOutcome = async (): Promise<boolean> => {
+    if (!activation || outcomePending || !outcomeText.trim()) return false;
+    setOutcomePending(true);
+    try {
+      const response = await fetch(
+        '/api/campaigns/' + activation.campaignId + '/prep/outcomes',
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            requestId: outcomeRequestId,
+            activationId: activation.id,
+            text: outcomeText,
+          }),
+        },
+      );
+      if (!response.ok) throw new Error();
+      setOutcomeStatus('Saved privately to Studio Inbox.');
+      setOutcomeText('');
+      setOutcomeRequestId(crypto.randomUUID());
+      return true;
+    } catch {
+      setOutcomeStatus('Save unconfirmed. Check the active session and retry.');
+      return false;
+    } finally {
+      setOutcomePending(false);
+    }
+  };
+
+  const applySessionStatus = async (nextStatus: 'active' | 'completed') => {
     if (!activation) return;
     setActionInProgress((prev) => ({ ...prev, session: true }));
     try {
@@ -596,10 +674,17 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
         activation.id,
         {
           expectedRevision: activation.revision,
-          status: activation.status === 'completed' ? 'active' : 'completed',
+          status: nextStatus,
         },
       );
       setActivation(updated);
+      setFinishPromptOpen(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem(
+          lastActivationStorageKey(updated.campaignId, sessionId),
+          updated.id,
+        );
+      }
     } catch (statusError) {
       reloadOnConflict(statusError);
       setError(
@@ -610,6 +695,16 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
     } finally {
       setActionInProgress((prev) => ({ ...prev, session: false }));
     }
+  };
+
+  const handleSessionStatus = async () => {
+    if (!activation) return;
+    const isCompleting = activation.status !== 'completed';
+    if (isCompleting && outcomeText.trim().length > 0 && !finishPromptOpen) {
+      setFinishPromptOpen(true);
+      return;
+    }
+    await applySessionStatus(isCompleting ? 'completed' : 'active');
   };
 
   if (!isHost) {
@@ -717,7 +812,38 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
           </button>
         </div>
       </header>
-      <RecordOutcome key={activation.id} activation={activation} />
+      <RecordOutcome
+        text={outcomeText}
+        status={outcomeStatus}
+        pending={outcomePending}
+        onTextChange={(nextText) => {
+          setOutcomeText(nextText);
+          setOutcomeRequestId(crypto.randomUUID());
+          setOutcomeStatus('');
+        }}
+        onSave={saveOutcome}
+      />
+
+      {activation.status === 'completed' && (
+        <section
+          aria-label="Completed run summary"
+          className={styles.summaryCard}
+          data-testid="completed-run-summary"
+        >
+          <p className={styles.emptyText}>
+            Run completed for <strong>{plan.title}</strong> (Rev {plan.revision}
+            ) — {completedStepsCount} of {mainSteps.length} beats completed.
+          </p>
+          <a
+            className={styles.actionBtnSecondary}
+            href={buildCampaignStudioUrl(activation.campaignId, 'notes?tab=inbox')}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            Review in Studio <ExternalLink aria-hidden="true" size={13} />
+          </a>
+        </section>
+      )}
 
       <section className={styles.summaryCard}>
         <div className={styles.statsRow}>
@@ -745,7 +871,7 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
         </div>
         <button
           className={styles.sessionStatusButton}
-          disabled={actionInProgress.session}
+          disabled={actionInProgress.session || outcomePending}
           onClick={handleSessionStatus}
           type="button"
         >
@@ -754,6 +880,47 @@ export const SessionPlanPanel: React.FC<PanelComponentProps> = ({
             ? 'Reopen Session'
             : 'Complete Session'}
         </button>
+        {finishPromptOpen && (
+          <div role="alert" style={{ marginTop: 8 }}>
+            <p className={styles.emptyText}>
+              You have an unsaved private outcome. Save it to Studio Inbox before
+              finishing?
+            </p>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+              <button
+                className={styles.actionBtnPrimary}
+                disabled={outcomePending || actionInProgress.session}
+                onClick={() => {
+                  void (async () => {
+                    const ok = await saveOutcome();
+                    if (ok) {
+                      await applySessionStatus('completed');
+                    }
+                  })();
+                }}
+                type="button"
+              >
+                Save outcome and finish
+              </button>
+              <button
+                className={styles.actionBtnSecondary}
+                disabled={outcomePending || actionInProgress.session}
+                onClick={() => void applySessionStatus('completed')}
+                type="button"
+              >
+                Finish without outcome
+              </button>
+              <button
+                className={styles.actionBtnSecondary}
+                disabled={outcomePending || actionInProgress.session}
+                onClick={() => setFinishPromptOpen(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
       </section>
 
       <div

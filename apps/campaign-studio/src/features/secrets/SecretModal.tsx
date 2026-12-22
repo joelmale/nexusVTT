@@ -50,6 +50,7 @@ export function SecretModal({
   );
 
   useEffect(() => {
+    if (!isOpen) return;
     if (initialSecret) {
       setText(initialSecret.text);
       setRevealed(Boolean(initialSecret.revealed));
@@ -61,7 +62,18 @@ export function SecretModal({
       setRevealedInSessionId('');
       setAttachedTo([]);
     }
-  }, [initialSecret, isOpen]);
+    setSelectedKind('npc');
+    setSelectedEntityId(bundle.npcs[0]?.id ?? '');
+  }, [initialSecret, isOpen, bundle.npcs]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   // Compute available entities for a kind
   const entitiesForKind = (kind: string): Array<{ id: string; label: string }> => {

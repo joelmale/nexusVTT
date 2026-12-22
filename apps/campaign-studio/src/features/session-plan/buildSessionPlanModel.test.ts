@@ -91,4 +91,47 @@ describe('buildSessionPlanModel', () => {
     expect(result?.checklist.length).toBeGreaterThan(0);
     expect(result?.dateLabel).toBeDefined();
   });
+
+  it('resolves a campaign-map ID stored in sceneTemplateId into mapId and clears sceneTemplateId', () => {
+    const map = ASHES.maps[0]!;
+    const session = structuredClone(ASHES.sessions[0]!);
+    session.plan = {
+      version: 1,
+      revision: 1,
+      lastEdited: new Date().toISOString(),
+      estimatedMinutes: 15,
+      readiness: [],
+      dependencies: [],
+      notes: [],
+      playerFacingSummary: '',
+      attachments: [],
+      steps: [
+        {
+          id: 'map-step',
+          order: 1,
+          kind: 'scene',
+          track: 'main',
+          title: map.title,
+          objectId: map.id,
+          sceneTemplateId: map.id,
+          durationMinutes: 15,
+          visibility: 'shared',
+          body: 'Open the map.',
+        },
+      ],
+    };
+
+    const model = buildSessionPlanModel(
+      { ...ASHES, sessions: [session] },
+      session.id,
+    );
+
+    expect(model?.steps[0]?.mapId).toBe(map.id);
+    expect(model?.steps[0]?.sceneTemplateId).toBeUndefined();
+    expect(model?.steps[0]?.mapSettings).toEqual({
+      grid: map.grid,
+      lighting: map.lighting,
+      fogPreset: map.fogPreset,
+    });
+  });
 });

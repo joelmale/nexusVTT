@@ -4,6 +4,7 @@ import { GameUI } from '@/components/GameUI';
 import { useCharacterStore } from '@/stores/characterStore';
 
 let mockCurrentUser = { id: 'host-1', name: 'Host', type: 'host', isSpectator: false };
+let mockActivePanels: string[] = ['dice'];
 const mockSelectPanel = vi.fn();
 
 // Mock dependencies
@@ -55,7 +56,7 @@ vi.mock('@/stores/uiStackStore', async (importOriginal) => ({
   useUIStackStore: vi.fn((selector) => {
     // Return mock state based on the selector function's string representation
     const selectorStr = selector.toString();
-    if (selectorStr.includes('activePanels')) return ['dice'];
+    if (selectorStr.includes('activePanels')) return mockActivePanels;
     if (selectorStr.includes('togglePanel')) return vi.fn();
     if (selectorStr.includes('selectPanel')) return mockSelectPanel;
     return vi.fn();
@@ -69,6 +70,12 @@ vi.mock('@/components/Scene/SceneCanvas', () => ({
 
 vi.mock('@/components/DiceBox3D', () => ({
   DiceBox3D: () => <div id="dice-box" data-testid="dice-box">Mock DiceBox3D</div>,
+}));
+
+vi.mock('@/components/Panels/SessionPlanPanel', () => ({
+  SessionPlanPanel: () => (
+    <div data-testid="session-plan-panel">Mock SessionPlanPanel</div>
+  ),
 }));
 
 vi.mock('@/components/FloatingPanel', () => ({
@@ -98,6 +105,8 @@ vi.mock('@/components/PlayerClusterFloating', () => ({
 describe('GameUI Component', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockActivePanels = ['dice'];
+    mockCurrentUser = { id: 'host-1', name: 'Host', type: 'host', isSpectator: false };
     // The real (unmocked) children log warnings from async effects that can
     // land after the test finishes. Vitest then fails the run with an
     // EnvironmentTeardownError ("Closing rpc while onUserConsoleLog was
@@ -154,6 +163,14 @@ describe('GameUI Component', () => {
     mockCurrentUser = { id: 'host-1', name: 'Host', type: 'host', isSpectator: false };
     render(<GameUI />);
     expect(screen.queryByTestId('desktop-onboarding-banner')).not.toBeInTheDocument();
+  });
+
+  it('resolves pre-existing object panels such as Session Run Sheet on first render', () => {
+    mockActivePanels = ['panel:session-plan:active'];
+    render(<GameUI />);
+    expect(screen.getByTestId('floating-panel-panel:session-plan:active')).toBeInTheDocument();
+    expect(screen.getByTestId('session-plan-panel')).toBeInTheDocument();
+    expect(screen.queryByTestId('context-panel')).not.toBeInTheDocument();
   });
 });
 

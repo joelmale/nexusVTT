@@ -34,11 +34,11 @@ import { compositionOf, useDraftRating } from './encounterDraft';
 import { DifficultyHint, EncounterEditor } from './EncounterEditor';
 import styles from './EncountersSection.module.css';
 import {
-  buildMonsterCatalog,
   editionOfBundle,
   partyLevelsOf,
   rateComposition,
   storedDifficulty,
+  type CatalogMonster,
 } from './monsterCatalog';
 import {
   ENCOUNTER_KIND_LABELS,
@@ -357,7 +357,7 @@ function EncounterDetail({ encounter }: { encounter: CampaignEncounter }) {
                 count: Math.max(1, part.count),
               };
             });
-            const rated = rateCompositionFor(bundle, current);
+            const rated = rateCompositionFor(bundle, current, catalog);
             if (rated) patch.difficulty = storedDifficulty(rated);
           }
           return patch;
@@ -556,9 +556,9 @@ function EncounterDetailContent({
                 <tr key={`${part.name}-${index}`}>
                   <th scope="row">
                     {part.name}
-                    {(part as unknown as { customName?: string }).customName ? (
+                    {part.customName ? (
                       <span className={styles.compMeta} style={{ display: 'block' }}>
-                        ({(part as unknown as { customName?: string }).customName})
+                        ({part.customName})
                       </span>
                     ) : null}
                   </th>
@@ -628,8 +628,8 @@ function EncounterDetailContent({
 function rateCompositionFor(
   bundle: ReturnType<typeof useSectionBundle>['bundle'],
   draft: Record<string, unknown>,
+  catalog: readonly CatalogMonster[],
 ) {
-  const catalog = buildMonsterCatalog(bundle.homebrewMonsters);
   return rateComposition(
     compositionOf(draft),
     catalog,

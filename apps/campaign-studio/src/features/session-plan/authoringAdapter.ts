@@ -15,7 +15,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Normalizes any visibility token ('shared' | 'players' | 'dm-only') to authoring vocabulary. */
+/**
+ * Normalizes any visibility token to the Studio authoring vocabulary.
+ * The Studio UI historically stores player-visible steps as `'shared'`, while
+ * `@nexus/game-contracts` canonicalizes the same concept as `'players'`.
+ */
 export function toAuthoringVisibility(
   visibility: unknown,
 ): 'shared' | 'dm-only' {
@@ -24,7 +28,11 @@ export function toAuthoringVisibility(
     : 'dm-only';
 }
 
-/** Normalizes any visibility token ('shared' | 'players' | 'dm-only') to contract vocabulary. */
+/**
+ * Normalizes any visibility token to the canonical `@nexus/game-contracts`
+ * vocabulary (`'players' | 'dm-only'`). Maps Studio's authoring-side `'shared'`
+ * value to `'players'` before contract validation and persistence.
+ */
 export function toContractVisibility(visibility: unknown): CampaignVisibility {
   return visibility === 'shared' || visibility === 'players'
     ? 'players'
@@ -89,8 +97,6 @@ export function draftContractPlan(input: {
     })),
   };
 }
-
-export const authoringToContract = draftContractPlan;
 
 export function contractToAuthoring(
   plan: ContractPlan,

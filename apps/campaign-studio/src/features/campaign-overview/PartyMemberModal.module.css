@@ -104,10 +104,10 @@
 .input,
 .select,
 .textarea {
-  background-color: var(--studio-surface-sunken, #0f0d0a);
-  border: 1px solid var(--studio-border, #2a241c);
+  background-color: var(--studio-surface-sunken);
+  border: 1px solid var(--studio-border);
   border-radius: var(--studio-radius-sm, 4px);
-  color: var(--studio-text, #f0e6d2);
+  color: var(--studio-text);
   font-size: 0.875rem;
   padding: 0.5rem 0.75rem;
   font-family: inherit;

@@ -1,4 +1,4 @@
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -236,7 +236,7 @@ describe('InboxPane', () => {
     });
   });
 
-  it('deletes a note on clicking delete button', async () => {
+  it('deletes a note after confirming in dialog and shows error on failure', async () => {
     const user = userEvent.setup();
     renderInSection(<InboxPane />, {
       path: '/demo/ashes-of-veyra/notes?tab=inbox',
@@ -248,12 +248,39 @@ describe('InboxPane', () => {
     });
     await user.click(deleteButtons[0]);
 
+    const dialog = await screen.findByRole('alertdialog');
+    expect(mockStore.removeItem).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Delete note' }));
+
     await waitFor(() => {
       expect(mockStore.removeItem).toHaveBeenCalledWith(
         'inbox-note',
         'note-unfiled',
       );
     });
+  });
+
+  it('surfaces removeItem failure in an alert without dismissing confirmation', async () => {
+    const user = userEvent.setup();
+    (mockStore.removeItem as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      ok: false,
+      error: 'Delete blocked by revision conflict',
+    });
+    renderInSection(<InboxPane />, {
+      path: '/demo/ashes-of-veyra/notes?tab=inbox',
+      store: mockStore,
+    });
+
+    await user.click(
+      screen.getAllByRole('button', { name: /Delete note/i })[0],
+    );
+    const dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete note' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Delete blocked by revision conflict',
+    );
   });
 
   it('renders empty state when there are no notes', () => {

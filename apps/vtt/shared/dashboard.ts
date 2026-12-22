@@ -7,6 +7,38 @@
 
 export type DashboardRole = 'dm' | 'player';
 
+export type CampaignDashboardRole = 'owner' | 'co-dm';
+
+export interface TableCapabilities {
+  canAuthorPrep: boolean;
+  canRunTable: boolean;
+  canManageMembers: boolean;
+  canDelete: boolean;
+}
+
+export interface PlannedSessionSummary {
+  id: string;
+  number: number;
+  title: string;
+  plannedDate?: string;
+}
+
+export interface EditedSessionSummary {
+  id: string;
+  title: string;
+  updatedAt?: string;
+}
+
+export interface ActiveRunSummary {
+  activationId: string;
+  planId: string;
+  planTitle?: string;
+  pinnedRevision: number;
+  roomCode: string;
+  currentBeat: number;
+  status: 'active' | 'completed' | 'abandoned';
+}
+
 /** `open` = latest session active, `resting` = hibernating, `never` = no session. */
 export type TableStatus = 'open' | 'resting' | 'never';
 
@@ -22,6 +54,10 @@ export interface TablePrepSummary {
   encounters: number;
   /** Title of the most recently updated `session` prep object. */
   nextSession?: string;
+  nextPlannedSession?: PlannedSessionSummary;
+  recentlyEditedSession?: EditedSessionSummary;
+  latestPublishedRevision?: number;
+  activeRuns?: ActiveRunSummary[];
 }
 
 export interface TableSummary {
@@ -29,6 +65,10 @@ export interface TableSummary {
   name: string;
   description: string | null;
   role: DashboardRole;
+  campaignRole?: CampaignDashboardRole;
+  capabilities?: TableCapabilities;
+  edition?: '2014' | '2024';
+  mode?: 'campaign' | 'one-shot';
   dmName: string;
   /** `campaigns.lastRoomCode`. */
   roomCode: string | null;
@@ -39,7 +79,7 @@ export interface TableSummary {
   roster: TableRosterEntry[];
   /** Player role only: the hero this user most recently played here. */
   myCharacterId?: string;
-  /** DM role only. */
+  /** DM / co-DM role only. */
   prep?: TablePrepSummary;
 }
 

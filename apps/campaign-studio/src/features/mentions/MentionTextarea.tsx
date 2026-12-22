@@ -1,4 +1,5 @@
 import {
+  forwardRef,
   useEffect,
   useId,
   useMemo,
@@ -6,6 +7,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type MutableRefObject,
   type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -39,6 +41,7 @@ interface MentionTextareaProps extends Omit<
 > {
   value: string;
   onChange: (value: string) => void;
+  onTriggerRef?: MutableRefObject<(() => void) | null>;
 }
 
 /**
@@ -46,15 +49,25 @@ interface MentionTextareaProps extends Omit<
  * `@[Title](ref:id)` mention. When typing an unrecognised name in editable mode,
  * offers inline quick creation of NPCs, Locations, or Items ("Create from context").
  */
-export function MentionTextarea({
-  value,
-  onChange,
-  onKeyDown,
-  ...rest
-}: MentionTextareaProps) {
+export const MentionTextarea = forwardRef<
+  HTMLTextAreaElement,
+  MentionTextareaProps
+>(function MentionTextarea(
+  { value, onChange, onKeyDown, onTriggerRef, ...rest },
+  forwardedRef,
+) {
   const { bundle, store } = useSectionBundle();
   const entities = useMemo(() => listEntities(bundle), [bundle]);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const blurTimerRef = useRef<number | undefined>(undefined);
+  const assignRef = (node: HTMLTextAreaElement | null) => {
+    ref.current = node;
+    if (typeof forwardedRef === 'function') {
+      forwardedRef(node);
+    } else if (forwardedRef) {
+      forwardedRef.current = node;
+    }
+  };
   const pendingCaret = useRef<number | undefined>(undefined);
   const [active, setActive] = useState<ActiveMention | null>(null);
   const [highlight, setHighlight] = useState(0);
@@ -101,6 +114,10 @@ export function MentionTextarea({
   });
 
   const refresh = (text: string, caret: number) => {
+    if (blurTimerRef.current !== undefined) {
+      window.clearTimeout(blurTimerRef.current);
+      blurTimerRef.current = undefined;
+    }
     setActive(activeMention(text, caret));
     setHighlight(0);
     const box = ref.current?.getBoundingClientRect();
@@ -108,6 +125,40 @@ export function MentionTextarea({
       setAnchor({ left: box.left, top: box.bottom + 4, width: box.width });
     }
   };
+
+  if (onTriggerRef) {
+    onTriggerRef.current = () => {
+      const element = ref.current;
+      if (!element) return;
+      const start = element.selectionStart ?? value.length;
+      const end = element.selectionEnd ?? value.length;
+      const needsAt = start === 0 || value.slice(start - 1, start) !== '@';
+      const needsSpace =
+        needsAt && start > 0 && !/\s/.test(value.slice(start - 1, start));
+      const inserted = needsSpace ? ' @' : '@';
+      const nextText = needsAt
+        ? `${value.slice(0, start)}${inserted}${value.slice(end)}`
+        : value;
+      const newPos = needsAt ? start + inserted.length : start;
+      if (needsAt) {
+        pendingCaret.current = newPos;
+        onChange(nextText);
+      }
+      element.focus();
+      refresh(nextText, newPos);
+    };
+  }
+
+  useEffect(() => {
+    return () => {
+      if (blurTimerRef.current !== undefined) {
+        window.clearTimeout(blurTimerRef.current);
+      }
+      if (onTriggerRef) {
+        onTriggerRef.current = null;
+      }
+    };
+  }, [onTriggerRef]);
 
   const pick = async (suggestion: MentionSuggestion) => {
     const element = ref.current;
@@ -196,7 +247,20 @@ export function MentionTextarea({
         onBlur={(event) => {
           rest.onBlur?.(event);
           // Let a click on an option land before the list closes.
-          window.setTimeout(() => setActive(null), 120);
+          if (blurTimerRef.current !== undefined) {
+            window.clearTimeout(blurTimerRef.current);
+          }
+          blurTimerRef.current = window.setTimeout(() => {
+            blurTimerRef.current = undefined;
+            setActive(null);
+          }, 120);
+        }}
+        onFocus={(event) => {
+          if (blurTimerRef.current !== undefined) {
+            window.clearTimeout(blurTimerRef.current);
+            blurTimerRef.current = undefined;
+          }
+          rest.onFocus?.(event);
         }}
         onChange={handleChange}
         onClick={(event) =>
@@ -211,7 +275,7 @@ export function MentionTextarea({
             );
           }
         }}
-        ref={ref}
+        ref={assignRef}
         role="combobox"
         value={value}
       />
@@ -287,4 +351,4 @@ export function MentionTextarea({
         : null}
     </div>
   );
-}
+});

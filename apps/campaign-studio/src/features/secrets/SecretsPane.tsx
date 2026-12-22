@@ -2,8 +2,10 @@ import { useState } from 'react';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 
 import type { CampaignSecret } from '@/demo/fixture-registry';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { FilterBar, type FilterFacet } from '@/features/section-shell/FilterBar';
 import { useSectionBundle } from '@/features/section-shell/SectionContext';
+import { showUndoToast } from '@/features/section-shell/undoToast';
 import { useSectionQuery } from '@/features/section-shell/useSectionQuery';
 
 import {
@@ -27,6 +29,10 @@ export function SecretsPane({ className }: SecretsPaneProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSecret, setEditingSecret] = useState<CampaignSecret | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+  const [pendingDelete, setPendingDelete] = useState<CampaignSecret | null>(
+    null,
+  );
 
   const rawSecrets = bundle.secrets ?? [];
   const stats = computeSecretStats(rawSecrets);
@@ -77,14 +83,38 @@ export function SecretsPane({ className }: SecretsPaneProps) {
 
   const handleToggleRevealed = async (secret: CampaignSecret) => {
     if (!store.editable) return;
-    await store.updateItem('secret', secret.id, {
+    setActionError(undefined);
+    const res = await store.updateItem('secret', secret.id, {
       revealed: !secret.revealed,
     });
+    if (!res.ok) {
+      setActionError(res.error || 'Could not update secret.');
+    }
   };
 
-  const handleDelete = async (secret: CampaignSecret) => {
+  const handleDelete = (secret: CampaignSecret) => {
     if (!store.editable) return;
-    await store.removeItem('secret', secret.id);
+    setActionError(undefined);
+    setPendingDelete(secret);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    const target = pendingDelete;
+    setActionError(undefined);
+    const res = await store.removeItem('secret', target.id);
+    setPendingDelete(null);
+    if (!res.ok) {
+      setActionError(res.error || 'Could not remove secret.');
+      return;
+    }
+    showUndoToast({
+      message: 'Secret removed.',
+      onUndo: async () => {
+        const restored = await store.restoreItem('secret', target.id);
+        return restored.ok ? undefined : (restored.error || 'Restore failed.');
+      },
+    });
   };
 
   const handleSaveModal = async (secretData: {
@@ -95,22 +125,25 @@ export function SecretsPane({ className }: SecretsPaneProps) {
     revealedInSessionId?: string;
   }) => {
     setIsSaving(true);
+    setActionError(undefined);
     try {
-      if (secretData.id) {
-        await store.updateItem('secret', secretData.id, {
-          text: secretData.text,
-          attachedTo: secretData.attachedTo,
-          revealed: secretData.revealed,
-          revealedInSessionId: secretData.revealedInSessionId,
-        });
-      } else {
-        await store.addItem('secret', {
-          campaignId: bundle.campaign.id,
-          text: secretData.text,
-          attachedTo: secretData.attachedTo,
-          revealed: secretData.revealed,
-          revealedInSessionId: secretData.revealedInSessionId,
-        });
+      const res = secretData.id
+        ? await store.updateItem('secret', secretData.id, {
+            text: secretData.text,
+            attachedTo: secretData.attachedTo,
+            revealed: secretData.revealed,
+            revealedInSessionId: secretData.revealedInSessionId,
+          })
+        : await store.addItem('secret', {
+            campaignId: bundle.campaign.id,
+            text: secretData.text,
+            attachedTo: secretData.attachedTo,
+            revealed: secretData.revealed,
+            revealedInSessionId: secretData.revealedInSessionId,
+          });
+      if (!res.ok) {
+        setActionError(res.error || 'Could not save secret.');
+        return;
       }
       setModalOpen(false);
       setEditingSecret(null);
@@ -147,6 +180,8 @@ export function SecretsPane({ className }: SecretsPaneProps) {
           </button>
         ) : null}
       </div>
+
+      {actionError ? <p role="alert">{actionError}</p> : null}
 
       <FilterBar
         facets={facets}
@@ -202,6 +237,15 @@ export function SecretsPane({ className }: SecretsPaneProps) {
           setEditingSecret(null);
         }}
         onSave={handleSaveModal}
+      />
+
+      <ConfirmDialog
+        confirmLabel="Remove secret"
+        description="This removes the secret from this campaign. You can undo right after."
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void confirmDelete()}
+        open={Boolean(pendingDelete)}
+        title="Remove secret?"
       />
     </div>
   );

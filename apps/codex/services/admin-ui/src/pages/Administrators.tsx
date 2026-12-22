@@ -12,7 +12,7 @@ import { ErrorNotice, PageHeader, Pill, Section } from '@/components/common'
 import { buttonClass, formatDate, inputClass } from '@/lib/ui'
 
 const ERROR_TEXT: Record<string, string> = {
-  user_not_found: 'No Nexus user signed in with Google has that email. They must sign in to Nexus VTT with Google first.',
+  user_not_found: 'No active Google or local Nexus user has that email. They must have an active Google or local account first.',
   already_granted: 'That user already has this role.',
   role_not_active: 'That role is no longer active for this user.',
   last_platform_admin: 'The last platform_admin cannot be removed.',
@@ -74,7 +74,7 @@ export default function Administrators() {
       <Section title="Grant a role">
         <form onSubmit={submit} className="flex flex-wrap items-end gap-3" aria-label="Grant a role">
           <label className="flex-1 space-y-1 text-sm">
-            <span className="block font-medium text-gray-700">Google email</span>
+            <span className="block font-medium text-gray-700">User email</span>
             <input className={inputClass} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="space-y-1 text-sm">

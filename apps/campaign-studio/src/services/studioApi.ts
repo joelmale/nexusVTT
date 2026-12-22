@@ -1,3 +1,6 @@
+import { campaignObjectRefKey, type CampaignObjectRef } from '@nexus/game-contracts';
+import { ensureSession } from './campaign-prep-api';
+
 export interface MaterializedEncounterRef {
   encounterRef: {
     kind: 'encounter';
@@ -41,12 +44,6 @@ export interface ActiveSessionPlanResult {
       [key: string]: unknown;
     }>;
   };
-}
-
-export interface DeployActivationEncounterResult {
-  encounterRunId: string;
-  duplicate: boolean;
-  activation: Record<string, unknown>;
 }
 
 export interface CommandExecutionResult {
@@ -99,32 +96,17 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
 
 /**
  * Materializes an authored encounter into pinned library definitions.
- * Conforms to CS-06 by calling POST /api/campaigns/:id/prep/objects/:objectId/materialize-encounter
- * with fallback to the existing /prep/encounters/:objectId/materialize route.
  */
 export async function materializeEncounter(
   campaignId: string,
   objectId: string,
   monsters?: EncounterMonsterStats[],
 ): Promise<MaterializedEncounterRef> {
-  const payload = JSON.stringify({ monsters: monsters ?? [] });
-  const primaryPath = `/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(objectId)}/materialize-encounter`;
-  const fallbackPath = `/api/campaigns/${encodeURIComponent(campaignId)}/prep/encounters/${encodeURIComponent(objectId)}/materialize`;
-
-  try {
-    return await apiRequest<MaterializedEncounterRef>(primaryPath, {
-      method: 'POST',
-      body: payload,
-    });
-  } catch (err) {
-    if (err instanceof StudioApiError && (err.status === 404 || err.status === 405)) {
-      return await apiRequest<MaterializedEncounterRef>(fallbackPath, {
-        method: 'POST',
-        body: payload,
-      });
-    }
-    throw err;
-  }
+  const path = `/api/campaigns/${encodeURIComponent(campaignId)}/prep/encounters/${encodeURIComponent(objectId)}/materialize`;
+  return apiRequest<MaterializedEncounterRef>(path, {
+    method: 'POST',
+    body: JSON.stringify({ monsters: monsters ?? [] }),
+  });
 }
 
 /**
@@ -160,6 +142,8 @@ export async function deployEncounterToTable(
     issuerUserId?: string;
   },
 ): Promise<CommandExecutionResult> {
+  const issuerUserId =
+    options?.issuerUserId || (await ensureSession()).id;
   const commandId =
     typeof crypto !== 'undefined' && crypto.randomUUID
       ? crypto.randomUUID()
@@ -169,7 +153,7 @@ export async function deployEncounterToTable(
     commandId,
     protocolVersion: '1.0',
     campaignId,
-    issuerUserId: options?.issuerUserId || 'studio-dm',
+    issuerUserId,
     timestamp: new Date().toISOString(),
     expectedActorVersions: {},
     payload: {
@@ -189,31 +173,7 @@ export async function deployEncounterToTable(
 }
 
 /**
- * Deploys an encounter beat from an active session plan step onto the table.
- */
-export async function deployEncounterToSessionPlan(
-  campaignId: string,
-  activationId: string,
-  stepId: string,
-  options: {
-    sceneId: string;
-    anchorPosition?: { x: number; y: number };
-    hiddenFromPlayers?: boolean;
-  },
-): Promise<DeployActivationEncounterResult> {
-  const path = `/api/campaigns/${encodeURIComponent(campaignId)}/session-plans/activations/${encodeURIComponent(activationId)}/steps/${encodeURIComponent(stepId)}/deploy-encounter`;
-  return await apiRequest<DeployActivationEncounterResult>(path, {
-    method: 'POST',
-    body: JSON.stringify({
-      sceneId: options.sceneId,
-      anchorPosition: options.anchorPosition ?? { x: 0, y: 0 },
-      hiddenFromPlayers: options.hiddenFromPlayers ?? false,
-    }),
-  });
-}
-
-/**
- * Adds an encounter beat as a deploy-encounter step to an active session plan.
+ * Adds an encounter beat as a deploy-encounter step to a session plan object.
  */
 export async function addEncounterBeatToSessionPlan(
   campaignId: string,
@@ -229,35 +189,66 @@ export async function addEncounterBeatToSessionPlan(
       ? crypto.randomUUID()
       : `step-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
-  // Retrieve current session plan prep object
   const planObjPath = `/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(sessionPlanId)}`;
   const planRecord = await apiRequest<{
-    object: { currentRevision: number; id: string };
-    data?: Record<string, unknown>;
+    object: { currentRevision: number; id: string; kind?: string };
+    revision?: { data?: Record<string, unknown> };
   }>(planObjPath, { method: 'GET' });
 
-  const existingSteps = Array.isArray(planRecord.data?.steps) ? planRecord.data.steps : [];
+  if (planRecord.object.kind && planRecord.object.kind !== 'session-plan') {
+    throw new StudioApiError('Selected object is not a session plan.', 400);
+  }
+
+  const existingData = isRecord(planRecord.revision?.data)
+    ? planRecord.revision.data
+    : {};
+  const existingSteps = Array.isArray(existingData.steps)
+    ? existingData.steps
+    : [];
+  const existingDependencies = Array.isArray(existingData.dependencies)
+    ? (existingData.dependencies as CampaignObjectRef[])
+    : [];
+
+  const encounterDep: CampaignObjectRef = {
+    target: 'definition',
+    ref: materialized.encounterRef,
+  };
+  const depKeys = new Set(existingDependencies.map(campaignObjectRefKey));
+  const nextDependencies = depKeys.has(campaignObjectRefKey(encounterDep))
+    ? existingDependencies
+    : [...existingDependencies, encounterDep];
+
   const newStep = {
     id: stepId,
     title: `Deploy: ${encounterTitle}`,
-    command: 'Deploy encounter',
-    type: 'deploy-encounter',
-    track: 'main',
-    encounterId,
+    type: 'deploy-encounter' as const,
+    estimatedMinutes: 20,
+    visibility: 'dm-only' as const,
+    track: 'main' as const,
     encounterRef: materialized.encounterRef,
-    encounterMonsters: monsters ?? [],
   };
 
-  const nextSteps = [...existingSteps, newStep];
+  const nextRevision = planRecord.object.currentRevision + 1;
+  const now = new Date().toISOString();
   const nextData = {
-    ...planRecord.data,
-    steps: nextSteps,
+    ...existingData,
+    id: sessionPlanId,
+    campaignId,
+    schemaVersion: 1,
+    revision: nextRevision,
+    updatedAt: now,
+    steps: [...existingSteps, newStep],
+    dependencies: nextDependencies,
   };
 
   await apiRequest(planObjPath, {
     method: 'PUT',
     body: JSON.stringify({
       expectedRevision: planRecord.object.currentRevision,
+      requestId:
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `req-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       data: nextData,
     }),
   });

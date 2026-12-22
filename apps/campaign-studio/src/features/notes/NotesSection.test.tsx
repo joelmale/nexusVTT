@@ -70,7 +70,9 @@ describe('NotesSection examples', () => {
     const nav = screen.getByRole('navigation', { name: 'Note list' });
     expect(within(nav).getAllByRole('link')).toHaveLength(fixture.notes.length);
     expect(shared.length).toBeGreaterThan(0);
-    expect(within(nav).getAllByText('Shared')).toHaveLength(shared.length);
+    expect(within(nav).getAllByText('Ready for reveal')).toHaveLength(
+      shared.length,
+    );
     expect(screen.queryByRole('button', { name: /Add note/ })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
   });
@@ -83,7 +85,23 @@ describe('NotesSection examples', () => {
       screen.getByRole('heading', { level: 2, name: handout.title }),
     ).toBeVisible();
     expect(screen.getByText(/Audience: all players/)).toBeVisible();
-    expect(screen.getByText(/owner can reveal this handout during play/)).toBeVisible();
+    expect(screen.getByText(/Ready for reveal\./)).toBeVisible();
+    expect(
+      screen.getByText(/owner can reveal this handout during live VTT play/),
+    ).toBeVisible();
+  });
+
+  it('shows honest Audience selected (table broadcast unavailable) status on character-targeted notes (CS-INT-11)', () => {
+    const b = editableBundle();
+    b.notes.push(mk('selected', 3, { audience: ['pc-1'] }));
+    renderInSection(ROUTED, {
+      path: `${NOTES}/selected`,
+      store: { bundle: b },
+    });
+    expect(
+      screen.getAllByText(/Audience selected \(table broadcast unavailable\)/)
+        .length,
+    ).toBeGreaterThan(0);
   });
 
   it('does not show the shared note on a private note', () => {
@@ -317,5 +335,26 @@ describe('NotesSection real campaign', () => {
       'selected',
     );
     expect(screen.getByLabelText('Kaelen Stormwind')).toBeVisible();
+  });
+
+  it('reorders notes with Move up/down controls and surfaces reorder errors', async () => {
+    const reorderNotes = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: 'Reorder conflict' });
+    const { user } = renderInSection(ROUTED, {
+      path: NOTES,
+      store: { bundle: editableBundle(), editable: true, reorderNotes },
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Move Note b up' }));
+    await waitFor(() =>
+      expect(reorderNotes).toHaveBeenCalledWith(['b', 'a', 'c']),
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Move Note a down' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Reorder conflict',
+    );
   });
 });

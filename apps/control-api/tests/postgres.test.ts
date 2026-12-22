@@ -15,6 +15,10 @@ import { defineStoreContract } from './support/storeContract.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const vttServer = path.resolve(here, '../../vtt/server');
 const MIGRATION = path.join(vttServer, 'migrations/2026-09-24-add-control-plane-identity.sql');
+const USER_MGMT_MIGRATION = path.join(
+  vttServer,
+  'migrations/2026-12-21-add-control-plane-user-management.sql',
+);
 const IMAGE = process.env.CONTROL_API_TEST_PG_IMAGE ?? 'postgres:16-alpine';
 
 function dockerAvailable(): boolean {
@@ -82,12 +86,21 @@ describe.skipIf(!hasDocker)('PostgreSQL (Docker)', () => {
     owner = new pg.Pool({ connectionString: ownerUrl });
     await owner.query(usersDdl());
     // A game table control-api must not be able to touch.
-    await owner.query('CREATE TABLE sessions (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), "gameState" JSONB)');
+    await owner.query('CREATE TABLE sessions (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(), "primaryHostId" UUID, "gameState" JSONB)');
     const migration = readFileSync(MIGRATION, 'utf8');
     await owner.query(migration);
     await owner.query(migration); // idempotent
     await owner.query(roleSection(migration));
     await owner.query(roleSection(migration)); // idempotent
+    const userMgmtMigration = readFileSync(USER_MGMT_MIGRATION, 'utf8');
+    await owner.query(userMgmtMigration);
+    await owner.query(userMgmtMigration); // idempotent
+    const userMgmtGrants = userMgmtMigration
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith('-- GRANT ') || line.startsWith('--     ON '))
+      .map((line) => line.replace(/^-- ?/, ''))
+      .join('\n');
+    await owner.query(userMgmtGrants);
     await owner.query("ALTER ROLE nexus_control PASSWORD 'control-test-only'");
     controlUrl = `postgres://nexus_control:control-test-only@127.0.0.1:${port}/nexus_vtt`;
     store = PgControlStore.fromUrl(controlUrl);
@@ -131,10 +144,85 @@ describe.skipIf(!hasDocker)('PostgreSQL (Docker)', () => {
     };
 
     it('reads only the allowed users columns', async () => {
-      await control.query('SELECT id, email, name, "displayName", provider, "isActive" FROM users');
+      await control.query('SELECT id, email, name, "displayName", bio, "avatarUrl", provider, "isActive", "lastLogin", "createdAt", "updatedAt" FROM users');
       await denied('SELECT "passwordHash" FROM users');
+      await denied('SELECT "passwordSalt" FROM users');
       await denied('SELECT * FROM users');
-      await denied("UPDATE users SET name = 'x'");
+      await denied("UPDATE users SET email = 'x'");
+    });
+
+    it('supports user management operations while preserving least privilege', async () => {
+      const created = await store.createLocalUser(
+        {
+          email: 'managed@example.com',
+          name: 'Managed User',
+          displayName: 'Managed',
+          passwordHash: 'h',
+          passwordSalt: 's',
+          passwordIterations: 120000,
+        },
+        {
+          requestId: null,
+          actorUserId: null,
+          actorEmail: 'admin@example.com',
+          identityProvider: 'google',
+          roleUsed: 'platform_admin',
+          action: 'users.create',
+          resourceType: 'user',
+          priorVersion: null,
+          sourceIp: null,
+          summary: {},
+        },
+      );
+      expect(created.status).toBe('created');
+      if (created.status !== 'created') return;
+      const list = await store.listUsers({ search: 'managed', limit: 10, offset: 0 });
+      expect(list.users).toHaveLength(1);
+      await owner.query('INSERT INTO sessions ("primaryHostId", "gameState") VALUES ($1, $2)', [
+        created.user.id,
+        '{}',
+      ]);
+      const detail = await store.getUserDetail(created.user.id);
+      expect(detail?.impact.campaignsOwned).toBe(0);
+      expect(detail?.impact.hostedSessions).toBe(1);
+      await owner.query('DELETE FROM sessions WHERE "primaryHostId" = $1', [created.user.id]);
+      const reset = await store.resetLocalUserPassword(
+        {
+          userId: created.user.id,
+          passwordHash: 'h2',
+          passwordSalt: 's2',
+          passwordIterations: 120000,
+        },
+        {
+          requestId: null,
+          actorUserId: null,
+          actorEmail: 'admin@example.com',
+          identityProvider: 'google',
+          roleUsed: 'platform_admin',
+          action: 'users.reset_password',
+          resourceType: 'user',
+          priorVersion: null,
+          sourceIp: null,
+          summary: {},
+        },
+      );
+      expect(reset.status).toBe('reset');
+      const deleted = await store.deleteUser(
+        { userId: created.user.id, actorUserId: '00000000-0000-0000-0000-000000000001' },
+        {
+          requestId: null,
+          actorUserId: null,
+          actorEmail: 'admin@example.com',
+          identityProvider: 'google',
+          roleUsed: 'platform_admin',
+          action: 'users.delete',
+          resourceType: 'user',
+          priorVersion: null,
+          sourceIp: null,
+          summary: {},
+        },
+      );
+      expect(deleted.status).toBe('deleted');
     });
 
     it('keeps audit rows append-only', async () => {

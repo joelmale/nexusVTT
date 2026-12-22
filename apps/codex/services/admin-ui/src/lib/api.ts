@@ -44,6 +44,8 @@ export type Permission =
   | 'rules:publish'
   | 'audit:read'
   | 'admins:manage'
+  | 'users:read'
+  | 'users:manage'
 
 export interface Me {
   user: {

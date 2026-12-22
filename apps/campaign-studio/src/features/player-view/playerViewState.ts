@@ -4,12 +4,14 @@ export interface PlayerViewContextValue {
   isPlayerView: boolean;
   setPlayerView: (active: boolean) => void;
   togglePlayerView: () => void;
+  bannerHoisted?: boolean;
 }
 
 export const PlayerViewContext = createContext<PlayerViewContextValue>({
   isPlayerView: false,
   setPlayerView: () => {},
   togglePlayerView: () => {},
+  bannerHoisted: false,
 });
 
 /**

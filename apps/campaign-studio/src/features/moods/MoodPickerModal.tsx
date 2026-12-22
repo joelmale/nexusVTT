@@ -27,6 +27,14 @@ export function MoodPickerModal({ isOpen, onClose }: MoodPickerModalProps) {
     }
   }, [isOpen, currentMood]);
 
+  // Reset campaign-default toggle and stale errors on modal open
+  useEffect(() => {
+    if (isOpen) {
+      setSaveAsDefault(false);
+      setSaveError(undefined);
+    }
+  }, [isOpen]);
+
   // Handle escape key
   useEffect(() => {
     if (!isOpen) return;

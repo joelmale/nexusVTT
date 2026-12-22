@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
   BUILT_IN_PACKS,
@@ -86,5 +88,30 @@ describe('iconCatalog', () => {
     const defaultEmoji = BUILT_IN_PACKS.find((p) => p.id === 'default-emoji');
     expect(defaultEmoji).toBeDefined();
     expect(defaultEmoji?.isBuiltIn).toBe(true);
+  });
+
+  it('ships non-empty static files for all standard panel icons and tokens-1.png', () => {
+    const publicDir = path.resolve(process.cwd(), 'public');
+    const standardPanels = getIconsByCategory('panels').filter(
+      (def) => def.id !== 'panel:iconStudio',
+    );
+    expect(standardPanels.length).toBe(14);
+
+    for (const def of standardPanels) {
+      expect(def.defaultAsset).toBeDefined();
+      const diskPath = path.join(
+        publicDir,
+        def.defaultAsset!.replace(/^\/+/, ''),
+      );
+      expect(fs.existsSync(diskPath), `Missing ${diskPath}`).toBe(true);
+      expect(fs.statSync(diskPath).size, `Empty ${diskPath}`).toBeGreaterThan(0);
+    }
+
+    const tokenIconPath = path.join(
+      publicDir,
+      'assets/icons/panels/tokens-1.png',
+    );
+    expect(fs.existsSync(tokenIconPath)).toBe(true);
+    expect(fs.statSync(tokenIconPath).size).toBeGreaterThan(0);
   });
 });

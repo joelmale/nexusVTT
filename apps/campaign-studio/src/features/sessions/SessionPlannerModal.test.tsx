@@ -193,9 +193,8 @@ describe('SessionPlannerModal', () => {
     expect(mockStore.addItem).not.toHaveBeenCalled();
   });
 
-  it('persists new session via store.addItem and calls onSessionSaved', async () => {
+  it('persists new session via store.addItem and closes modal', async () => {
     const user = userEvent.setup();
-    const onSessionSaved = vi.fn();
     const onClose = vi.fn();
 
     render(
@@ -205,7 +204,6 @@ describe('SessionPlannerModal', () => {
         bundle={bundle}
         store={mockStore}
         basePath="/campaigns/test"
-        onSessionSaved={onSessionSaved}
       />,
     );
 
@@ -226,7 +224,6 @@ describe('SessionPlannerModal', () => {
           }),
         }),
       );
-      expect(onSessionSaved).toHaveBeenCalled();
       expect(onClose).toHaveBeenCalled();
     });
   });

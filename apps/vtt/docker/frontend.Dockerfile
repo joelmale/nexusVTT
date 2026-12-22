@@ -1,7 +1,7 @@
 # Multi-stage Dockerfile for Nexus Unified Frontend Gateway
 
 # Stage 1: Development
-FROM node:26.13.1-alpine AS development
+FROM node:26.15.1-alpine AS development
 
 WORKDIR /workspace
 
@@ -26,7 +26,7 @@ CMD ["npm", "run", "dev", "--workspace=nexus-vtt", "--", "--host", "0.0.0.0"]
 
 
 # Stage 2: VTT Builder
-FROM node:26.13.1-alpine AS vtt-builder
+FROM node:26.15.1-alpine AS vtt-builder
 
 WORKDIR /workspace
 
@@ -72,7 +72,7 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace nexus-vtt && \
 
 
 # Stage 3: Forge Builder
-FROM node:26.13.1-alpine AS forge-builder
+FROM node:26.15.1-alpine AS forge-builder
 
 WORKDIR /workspace
 
@@ -103,7 +103,7 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace nexus-forge && \
 
 
 # Stage 4: Codex DM UI Builder
-FROM node:26.13.1-alpine AS codex-dm-builder
+FROM node:26.15.1-alpine AS codex-dm-builder
 
 WORKDIR /workspace
 
@@ -136,7 +136,7 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace @nexus/campaign-st
 
 
 # Stage 5: Codex Admin UI Builder
-FROM node:26.13.1-alpine AS codex-admin-builder
+FROM node:26.15.1-alpine AS codex-admin-builder
 
 WORKDIR /workspace
 
@@ -166,15 +166,15 @@ RUN node scripts/build-workspace-dependencies.mjs --workspace admin-ui && \
 FROM nginx:alpine AS production
 
 # Upgrade base OS packages and purge unused image-filter module and its dependencies (removes tiff CVEs)
-# APK_REFRESH keys the apk layers to the calendar week (CI passes it), so a
+# APK_REFRESH keys the apk layers to the UTC day (CI passes it), so a
 # cached "apk upgrade" layer cannot keep shipping packages that have since been
 # fixed. Docker keys layers on the command text, not on the Alpine repository.
-# The libxml2 minimum refreshes cached layers from before the Alpine fixes
-# and allows newer patched versions.
+# The libxml2 and busybox (CVE-2026-38754) minimums refresh cached layers from
+# before the Alpine fixes and allow newer patched versions.
 ARG APK_REFRESH=unset
 RUN echo "apk refresh: $APK_REFRESH" && \
     apk upgrade --no-cache && \
-    apk add --no-cache 'libxml2>=2.13.9-r5' && \
+    apk add --no-cache 'libxml2>=2.13.9-r5' 'busybox>=1.37.0-r33' && \
     apk del nginx-module-image-filter libgd tiff
 
 COPY apps/vtt/docker/nginx.conf /etc/nginx/nginx.conf

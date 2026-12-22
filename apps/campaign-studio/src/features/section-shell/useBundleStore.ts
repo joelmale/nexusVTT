@@ -34,6 +34,7 @@ interface ServerSnapshot {
   controller: object;
   status: 'loading' | 'ready' | 'error';
   bundle?: CampaignFixtureBundle;
+  error?: string;
 }
 
 /** Minimum gap between focus-triggered refetches of the campaign bundle. */
@@ -74,12 +75,13 @@ export function useBundleStore(): BundleStoreState {
       if (controllerRef.current === current) {
         setServer({ controller: current, status: 'ready', bundle });
       }
-    } catch {
+    } catch (error) {
       if (controllerRef.current === current) {
         setServer((previous) => ({
           controller: current,
           status: 'error',
           bundle: previous?.bundle,
+          error: errorMessage(error),
         }));
       }
     }
@@ -257,7 +259,7 @@ export function useBundleStore(): BundleStoreState {
   );
 
   const togglePin = useCallback(
-    async (objectId: string): Promise<SaveResult> => {
+    async (objectId: string): Promise<SaveResult & { pinned?: boolean }> => {
       const current = controllerRef.current;
       if (!current?.togglePin) return { ok: false, error: READ_ONLY_ERROR };
       try {
@@ -268,6 +270,7 @@ export function useBundleStore(): BundleStoreState {
           conflict: result.conflict,
           error: result.error,
           id: result.id,
+          pinned: result.pinned,
         };
       } catch (error) {
         return { ok: false, error: errorMessage(error) };
@@ -296,6 +299,7 @@ export function useBundleStore(): BundleStoreState {
     return {
       bundle: snapshot?.bundle ?? baseBundle,
       status: snapshot?.status ?? 'loading',
+      error: snapshot?.error,
       // Only editable once the authoritative bundle has loaded; a failed load
       // (e.g. 403 for a non-DM) leaves the campaign read-only.
       editable: controller.canEdit !== false && snapshot?.bundle !== undefined,

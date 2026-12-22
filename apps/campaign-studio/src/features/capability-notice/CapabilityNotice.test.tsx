@@ -9,14 +9,14 @@ import {
   useCapabilityNotice,
 } from './index';
 
-function PlannedTrigger() {
+function DemoTrigger() {
   const { notifyCapability } = useCapabilityNotice();
   return (
     <button
-      onClick={() => notifyCapability('campaign.search.overview')}
+      onClick={() => notifyCapability('encounter.deploy.demo')}
       type="button"
     >
-      Search
+      Demo deploy
     </button>
   );
 }
@@ -34,7 +34,7 @@ function ImplementedTrigger() {
 }
 
 describe('capability registry', () => {
-  it('registers every capability with complete metadata and valid status', () => {
+  it('registers only live capabilities with complete metadata and accurate status', () => {
     expect(Object.keys(CAPABILITY_REGISTRY).sort()).toEqual(
       [...CAPABILITY_IDS].sort(),
     );
@@ -42,26 +42,10 @@ describe('capability registry', () => {
       const capability = getCapability(id);
       expect(capability.id).toBe(id);
       expect(capability.label).not.toBe('');
-      if (
-        id === 'session-plan.publish' ||
-        id === 'session-plan.activate' ||
-        id === 'campaign.section.open' ||
-        id === 'campaign.search' ||
-        id === 'campaign.object.create' ||
-        id === 'campaign.object.history' ||
-        id === 'campaign.example.seed' ||
-        id === 'campaign.theme.change' ||
-        id === 'encounter.deploy' ||
-        id === 'map.pin.create' ||
-        id === 'map.object.link' ||
-        id === 'map.scene.create' ||
-        id === 'map.asset.replace'
-      ) {
-        expect(capability.status).toBe('implemented');
-      } else if (id === 'encounter.deploy.demo') {
+      if (id === 'encounter.deploy.demo') {
         expect(capability.status).toBe('local-demo');
       } else {
-        expect(capability.status).toBe('planned');
+        expect(capability.status).toBe('implemented');
       }
       expect(capability.targetPhase).not.toBe('');
       expect(capability.description).not.toBe('');
@@ -70,20 +54,22 @@ describe('capability registry', () => {
 });
 
 describe('CapabilityNoticeProvider', () => {
-  it('shows an accessible capability notice with phase and unchanged-data state for planned capabilities', () => {
+  it('shows Demo only notice for local-demo capabilities', () => {
     render(
       <CapabilityNoticeProvider>
-        <PlannedTrigger />
+        <DemoTrigger />
       </CapabilityNoticeProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Demo deploy' }));
 
-    expect(screen.getByRole('status')).toHaveTextContent('Campaign search');
+    expect(screen.getByRole('status')).toHaveTextContent('Deploy encounter');
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Planned: Overview search',
+      'Demo only: Example campaign',
     );
-    expect(screen.getByRole('status')).toHaveTextContent('No data changed.');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Read-only example; no data changed.',
+    );
   });
 
   it('shows implemented status for implemented capabilities', () => {

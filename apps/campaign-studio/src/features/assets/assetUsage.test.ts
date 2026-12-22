@@ -49,4 +49,42 @@ describe('computeAssetUsage', () => {
       { kind: 'location', id: 'loc-1', title: 'Hideout Entrance', section: 'world' },
     ]);
   });
+
+  it('scans npc portraits, scene templates, notes, handouts, and session plans', () => {
+    const asset = { id: 'asset-hero', fullImage: '/uploads/hero.png' };
+    const usage = computeAssetUsage(
+      {
+        maps: [],
+        locations: [],
+        npcs: [{ id: 'npc-1', name: 'Alden', portraitUrl: '/users/u1/hero.png' } as never],
+        sceneTemplates: [
+          {
+            id: 'st-1',
+            title: 'Throne Room',
+            backgroundAssetRef: { target: 'asset', assetId: 'asset-hero' },
+          },
+        ],
+        notes: [{ id: 'n-1', title: 'Letter', body: '![Seal](/uploads/hero.png)' } as never],
+        handouts: [
+          { id: 'h-1', title: 'Map Scrap', content: ['See asset-hero'], summary: '' } as never,
+        ],
+        sessions: [
+          {
+            id: 's-1',
+            title: 'Session 3',
+            plan: { attachments: ['asset-hero'], steps: [] },
+          } as never,
+        ],
+      },
+      asset,
+    );
+
+    expect(usage).toEqual([
+      { kind: 'npc', id: 'npc-1', title: 'Alden', section: 'npcs' },
+      { kind: 'scene', id: 'st-1', title: 'Throne Room' },
+      { kind: 'note', id: 'n-1', title: 'Letter', section: 'notes' },
+      { kind: 'handout', id: 'h-1', title: 'Map Scrap', section: 'notes' },
+      { kind: 'session', id: 's-1', title: 'Session 3', section: 'sessions' },
+    ]);
+  });
 });

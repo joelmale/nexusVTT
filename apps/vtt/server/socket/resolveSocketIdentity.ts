@@ -19,12 +19,16 @@ export async function resolveSocketIdentity(
   if (authUserId) {
     try {
       const existingUser = await db.getUserById(authUserId);
-      if (existingUser) {
+      if (existingUser && existingUser.isActive !== false) {
         return {
           uuid: existingUser.id,
           displayName: existingUser.name,
           userType: 'Authenticated',
         };
+      } else if (existingUser && existingUser.isActive === false) {
+        console.warn(
+          `⚠️ Security warning: Suspended/deactivated user ID ${authUserId}. Dropping to anonymous.`
+        );
       } else {
         console.warn(
           `⚠️ Security warning: Stale authenticated session for missing user ID ${authUserId}. Dropping to anonymous.`
@@ -39,12 +43,16 @@ export async function resolveSocketIdentity(
   if (guestUser && guestUser.id) {
     try {
       const existingUser = await db.getUserById(guestUser.id);
-      if (existingUser) {
+      if (existingUser && existingUser.isActive !== false) {
         return {
           uuid: existingUser.id,
           displayName: existingUser.name,
           userType: 'Guest',
         };
+      } else if (existingUser && existingUser.isActive === false) {
+        console.warn(
+          `⚠️ Security warning: Suspended/deactivated guest user ID ${guestUser.id}. Dropping to anonymous.`
+        );
       } else {
         console.log(
           `🔧 Creating missing database record for guest user: ${guestUser.id} (${guestUser.name})`

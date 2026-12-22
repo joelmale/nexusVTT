@@ -517,11 +517,19 @@ export function EditableSection({
   else if (dirty) status = 'Unsaved changes';
   else if (state === 'saved') status = 'Saved';
 
+  const [pinError, setPinError] = useState<string>();
   const isPinned = pinned ?? Boolean(bundle.pinnedObjectIds?.includes(id));
   const handleTogglePin =
     onTogglePin ??
     (store.editable && store.togglePin
-      ? () => void store.togglePin?.(id)
+      ? () => {
+          setPinError(undefined);
+          void store.togglePin?.(id).then((res) => {
+            if (!res.ok) {
+              setPinError(res.error || 'Could not update pin.');
+            }
+          });
+        }
       : undefined);
 
   const playerViewValue = useMemo(
@@ -529,8 +537,9 @@ export function EditableSection({
       isPlayerView: playerView,
       setPlayerView: updatePlayerView,
       togglePlayerView: () => updatePlayerView((prev) => !prev),
+      bannerHoisted: contextPlayerView.bannerHoisted,
     }),
-    [playerView, updatePlayerView],
+    [playerView, updatePlayerView, contextPlayerView.bannerHoisted],
   );
 
   return (
@@ -599,6 +608,7 @@ export function EditableSection({
             ) : null}
           </div>
         </header>
+        {pinError ? <p role="alert">{pinError}</p> : null}
         {editing ? (
           <div className={styles.statusBar} role="status">
             {status ?? ''}
@@ -628,7 +638,7 @@ export function EditableSection({
             onReload={() => void reloadLatest()}
           />
         ) : null}
-        {playerView ? (
+        {playerView && !contextPlayerView.bannerHoisted ? (
           <PlayerViewBanner onExit={() => updatePlayerView(false)} />
         ) : null}
         {editing ? (

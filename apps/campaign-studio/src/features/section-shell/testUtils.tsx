@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { vi } from 'vitest';
 
@@ -152,7 +152,7 @@ export function renderInSection(
     state: 'ready',
   };
   const user = userEvent.setup();
-  const result = render(
+  const wrapper = ({ children }: { children: ReactNode }) => (
     <MemoryRouter initialEntries={[path]}>
       <CampaignContext.Provider value={context}>
         <ServerBackendContext.Provider value={backend}>
@@ -167,13 +167,14 @@ export function renderInSection(
                 exampleSlug: isDemoCampaign ? slug : undefined,
               }}
             >
-              {ui}
+              {children}
             </SectionContext.Provider>
             <LocationProbe />
           </CapabilityNoticeProvider>
         </ServerBackendContext.Provider>
       </CampaignContext.Provider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+  const result = render(ui, { wrapper });
   return { ...result, user, store, campaignContext: context };
 }

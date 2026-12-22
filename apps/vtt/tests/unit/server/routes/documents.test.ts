@@ -516,5 +516,38 @@ describe('enabled document routes CRUD and authorization', () => {
     expect((await fetch(`${baseUrl}/api/structured-data?documentId=doc-public`)).status).toBe(200);
     await expect((await fetch(`${baseUrl}/api/health`)).json()).resolves.toEqual({ status: 'healthy' });
   });
+
+  it('grants co-DMs access to campaign documents via getCampaignsForEditor', async () => {
+    const baseUrl = await startCustomApp({
+      clientOverrides: {
+        listDocuments: async () => ({
+          documents: [
+            {
+              ...mockPrivateDoc,
+              id: 'doc-campaign',
+              campaigns: ['campaign-allowed'],
+            },
+          ],
+          pagination: { total: 1, limit: 10, skip: 0 },
+        }),
+      },
+      dbOverrides: {
+        getCampaignsByUser: async () => [],
+        campaigns: {
+          getCampaignsForEditor: async () => [
+            { id: 'campaign-allowed', role: 'co-dm' },
+          ],
+        },
+      },
+    });
+    const listRes = await fetch(`${baseUrl}/api/documents`);
+    expect(listRes.status).toBe(200);
+    const listData = (await listRes.json()) as {
+      documents: Array<{ id: string }>;
+    };
+    expect(listData.documents.some((doc) => doc.id === 'doc-campaign')).toBe(
+      true,
+    );
+  });
 });
 

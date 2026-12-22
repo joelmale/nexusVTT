@@ -2,25 +2,23 @@ import { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import { useSectionBundle } from '@/features/section-shell/SectionContext';
-import { fetchSrdItems, type SrdItem } from '@/services/srd-items-api';
+import type { SrdItem } from '@/services/srd-items-api';
 
 import { RarityBadge } from './RarityBadge';
 import styles from './SrdItemPicker.module.css';
+import { useSrdCatalog } from './useSrdCatalog';
 
 /**
  * "Start from SRD": a searchable list of catalog items that creates a campaign
- * item prefilled from the chosen entry. The catalog loads when opened; if it
- * cannot be reached, the picker displays an inline error with a Retry button.
+ * item prefilled from the chosen entry. Shares `useSrdCatalog` caching and
+ * fallback handling with CompendiumPane.
  */
 export function SrdItemPicker() {
   const { bundle, store, basePath } = useSectionBundle();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [catalog, setCatalog] = useState<SrdItem[]>();
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
-  const [fetchError, setFetchError] = useState<string>();
   const [addError, setAddError] = useState<string>();
   const inputId = useId();
 
@@ -29,31 +27,26 @@ export function SrdItemPicker() {
       ? '2014'
       : '2024';
 
+  const {
+    catalog,
+    loading,
+    error: fetchError,
+    reload,
+  } = useSrdCatalog(ruleset, { offlineOnly: !store.editable });
+
   const results = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const pool = catalog ?? [];
-    if (!needle) return pool;
-    return pool.filter((item) => item.name.toLowerCase().includes(needle));
+    if (!needle) return catalog;
+    return catalog.filter((item) => item.name.toLowerCase().includes(needle));
   }, [catalog, query]);
 
   if (!store.editable) return null;
 
-  const show = async (forceRetry = false) => {
+  const show = () => {
     setOpen(true);
-    setFetchError(undefined);
-    if (catalog && !forceRetry) return;
-    setLoading(true);
-    const result = await fetchSrdItems(ruleset);
-    setLoading(false);
-    if (!result.ok) {
-      setFetchError(result.error);
-      return;
+    if (fetchError) {
+      void reload();
     }
-    if (result.items.length === 0) {
-      setFetchError('Catalog is empty.');
-      return;
-    }
-    setCatalog(result.items);
   };
 
   const pick = async (item: SrdItem) => {
@@ -83,17 +76,9 @@ export function SrdItemPicker() {
   if (!open) {
     return (
       <div className={styles.picker}>
-        <button onClick={() => void show()} type="button">
+        <button onClick={show} type="button">
           Start from SRD
         </button>
-        {fetchError ? (
-          <div className={styles.error} role="alert">
-            <span>{fetchError}</span>
-            <button onClick={() => void show(true)} type="button">
-              Retry
-            </button>
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -102,7 +87,7 @@ export function SrdItemPicker() {
     <div aria-label="Start from SRD" className={styles.picker} role="group">
       <div className={styles.searchHeader}>
         <label htmlFor={inputId}>Search SRD items ({ruleset})</label>
-        {catalog ? (
+        {catalog.length > 0 ? (
           <span className={styles.count}>
             {results.length} of {catalog.length} items
           </span>
@@ -120,12 +105,12 @@ export function SrdItemPicker() {
       {fetchError ? (
         <div className={styles.error} role="alert">
           <span>{fetchError}</span>
-          <button onClick={() => void show(true)} type="button">
+          <button onClick={() => void reload()} type="button">
             Retry
           </button>
         </div>
       ) : null}
-      {catalog && !loading && !fetchError ? (
+      {catalog.length > 0 && !loading ? (
         <ul>
           {results.map((item) => (
             <li key={item.id}>

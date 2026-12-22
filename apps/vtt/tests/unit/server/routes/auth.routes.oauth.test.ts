@@ -90,9 +90,11 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
         return (_req: unknown, _res: unknown, next: () => void) => next();
       }),
     };
+    const sessionState: Record<string, unknown> = {};
     const app: Express = express();
     app.use(express.json());
     app.use((req, _res, next) => {
+      req.session = sessionState as unknown as express.Request['session'];
       req.login = vi.fn((_user, callback) => callback(behavior.loginError ?? undefined));
       req.logout = vi.fn((callback) => callback(behavior.logoutError ?? undefined));
       req.isAuthenticated = () => behavior.authenticated;
@@ -139,6 +141,18 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
       expect(location).toBe('/?oauthError=google_auth_error');
     });
 
+    it('redirects with account_deactivated when Google strategy rejects a deactivated user', async () => {
+      const { baseUrl, behavior } = await startApp();
+      behavior.googleCallback = {
+        err: null,
+        user: false,
+        info: { message: 'account_deactivated' },
+      };
+      const { status, location } = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(status).toBe(302);
+      expect(location).toBe('/?oauthError=account_deactivated');
+    });
+
     it('redirects with an error flag when no user is returned', async () => {
       const { baseUrl, behavior } = await startApp();
       behavior.googleCallback = { err: null, user: false };
@@ -174,12 +188,88 @@ describe('authentication routes: OAuth, logout, and /auth/me', () => {
   });
 
   describe('GET /auth/discord/callback', () => {
+    it('redirects to validated internal returnTo from session on Google/Discord callbacks and ignores external targets', async () => {
+      vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
+      const { baseUrl } = await startApp();
+      await fetch(`${baseUrl}/auth/google?returnTo=%2Fcodex-dm%2Fcampaigns%2Fcamp-1%2Foverview`);
+      const googleRes = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(googleRes.status).toBe(302);
+      expect(googleRes.location).toBe(
+        'https://app.example.test/codex-dm/campaigns/camp-1/overview',
+      );
+
+      // Consumed once -> fallback to FRONTEND_URL unless explicitly set again
+      const afterConsume = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+      expect(afterConsume.location).toBe('https://app.example.test/home');
+
+      // Unsafe open redirect must be ignored
+      await fetch(`${baseUrl}/auth/discord?returnTo=%2F%2Fevil.example`);
+      const discordRes = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(discordRes.status).toBe(302);
+      expect(discordRes.location).toBe('https://app.example.test/home');
+    });
+
+    it('supports all allowed internal prefixes with and without a valid FRONTEND_URL', async () => {
+      const { baseUrl } = await startApp();
+      for (const [input, expected] of [
+        ['/forge', '/forge'],
+        ['/lobby?tab=join', '/lobby?tab=join'],
+        ['/play/ABCD', '/play/ABCD'],
+        ['/dashboard', '/dashboard'],
+        ['/campaign-home', '/campaign-home'],
+        ['/admin', '/admin'],
+      ] as const) {
+        vi.stubEnv('FRONTEND_URL', '');
+        await fetch(`${baseUrl}/auth/google?returnTo=${encodeURIComponent(input)}`);
+        const relativeRes = await getNoRedirect(`${baseUrl}/auth/google/callback`);
+        expect(relativeRes.status).toBe(302);
+        expect(relativeRes.location).toBe(expected);
+      }
+
+      vi.stubEnv('FRONTEND_URL', 'not-a-valid-url');
+      await fetch(`${baseUrl}/auth/discord?returnTo=${encodeURIComponent('/codex-dm/prep')}`);
+      const invalidOriginRes = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(invalidOriginRes.status).toBe(302);
+      expect(invalidOriginRes.location).toBe('/codex-dm/prep');
+    });
+
+    it('rejects disallowed prefixes, path traversal, backslashes, and control chars in returnTo', async () => {
+      vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
+      const { baseUrl } = await startApp();
+      for (const bad of [
+        '/evil',
+        '/codex-dm/../evil',
+        '/codex-dm/..',
+        '/codex-dm\\evil',
+        '/codex-dm/\nLocation:https://evil.example',
+        'https://evil.example/codex-dm',
+        '/',
+      ]) {
+        await fetch(`${baseUrl}/auth/discord?returnTo=${encodeURIComponent(bad)}`);
+        const res = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+        expect(res.status, bad).toBe(302);
+        expect(res.location, bad).toBe('https://app.example.test/home');
+      }
+    });
+
     it('redirects to the dashboard after a successful strategy exchange', async () => {
       vi.stubEnv('FRONTEND_URL', 'https://app.example.test/home');
       const { baseUrl } = await startApp();
       const { status, location } = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
       expect(status).toBe(302);
       expect(location).toBe('https://app.example.test/home');
+    });
+
+    it('redirects with account_deactivated when Discord strategy rejects a deactivated user', async () => {
+      const { baseUrl, behavior } = await startApp();
+      behavior.googleCallback = {
+        err: null,
+        user: false,
+        info: { message: 'account_deactivated' },
+      };
+      const { status, location } = await getNoRedirect(`${baseUrl}/auth/discord/callback`);
+      expect(status).toBe(302);
+      expect(location).toBe('/?oauthError=account_deactivated');
     });
 
     // See the matching note under GET /auth/google/callback: the NODE_ENV

@@ -2,12 +2,21 @@ import React, { useState } from 'react';
 import { Button } from '../atoms/Button';
 import { ModalShell } from './ModalShell';
 
+export interface CreateCampaignOptions {
+  edition?: '2024' | '2014';
+  mode?: 'campaign' | 'one-shot';
+}
+
 interface NewCampaignModalProps {
   /**
    * Save the campaign (create, or update when `campaign` is given). Resolves on
    * success; rejects with the failure reason.
    */
-  onCreate: (name: string, description: string) => Promise<void>;
+  onCreate: (
+    name: string,
+    description: string,
+    options?: CreateCampaignOptions,
+  ) => Promise<void>;
   onClose: () => void;
   /** Existing campaign to rename; omit to create a new one. */
   campaign?: { name: string; description: string };
@@ -28,6 +37,8 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
   const isEdit = Boolean(campaign);
   const [name, setName] = useState(campaign?.name ?? '');
   const [description, setDescription] = useState(campaign?.description ?? '');
+  const [edition, setEdition] = useState<'2024' | '2014'>('2024');
+  const [mode, setMode] = useState<'campaign' | 'one-shot'>('campaign');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -40,7 +51,11 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
     setCreating(true);
     setError(null);
     try {
-      await onCreate(trimmed, description.trim());
+      await onCreate(
+        trimmed,
+        description.trim(),
+        isEdit ? undefined : { edition, mode },
+      );
     } catch (err) {
       setError(
         err instanceof Error
@@ -80,6 +95,49 @@ export const NewCampaignModal: React.FC<NewCampaignModalProps> = ({
         className={inputClass}
         autoFocus
       />
+
+      {!isEdit && (
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label
+              htmlFor="new-campaign-edition"
+              className="block text-[11px] uppercase font-bold tracking-widest text-amber-500 mb-1"
+            >
+              Rules Edition
+            </label>
+            <select
+              id="new-campaign-edition"
+              value={edition}
+              onChange={(e) =>
+                setEdition(e.target.value === '2014' ? '2014' : '2024')
+              }
+              className={inputClass}
+            >
+              <option value="2024">D&amp;D 5e (2024)</option>
+              <option value="2014">D&amp;D 5e (2014)</option>
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="new-campaign-mode"
+              className="block text-[11px] uppercase font-bold tracking-widest text-amber-500 mb-1"
+            >
+              Format
+            </label>
+            <select
+              id="new-campaign-mode"
+              value={mode}
+              onChange={(e) =>
+                setMode(e.target.value === 'one-shot' ? 'one-shot' : 'campaign')
+              }
+              className={inputClass}
+            >
+              <option value="campaign">Campaign</option>
+              <option value="one-shot">One-Shot</option>
+            </select>
+          </div>
+        </div>
+      )}
 
       <label
         htmlFor="new-campaign-description"

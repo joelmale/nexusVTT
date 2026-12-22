@@ -42,7 +42,7 @@ build/
 .DS_Store
 .AppleDouble
 .LSOverride
-Icon?
+# Do not add `Icon?` here: on case-insensitive filesystems it ignores `icons/` directories.
 .Spotlight-V100
 .Trashes
 # Windows

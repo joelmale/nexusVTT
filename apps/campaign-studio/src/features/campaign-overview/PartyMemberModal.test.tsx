@@ -236,4 +236,37 @@ describe('PartyMemberModal', () => {
     );
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('hides mutation controls when read-only and displays inline errors without closing on failure (CSA-12)', async () => {
+    const user = userEvent.setup();
+    const readOnlyStore = { ...createMockStore(), editable: false };
+    const { rerender } = render(
+      <PartyMemberModal
+        bundle={baseBundle}
+        isOpen={true}
+        onClose={vi.fn()}
+        store={readOnlyStore}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: /Add Party Member/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Remove /i })).toBeNull();
+
+    const failingStore = {
+      ...createMockStore(),
+      removeItem: vi.fn().mockResolvedValue({ ok: false, error: 'Write conflict' }),
+    };
+    const handleClose = vi.fn();
+    rerender(
+      <PartyMemberModal
+        bundle={baseBundle}
+        character={baseBundle.campaign.playerCharacters[0]}
+        isOpen={true}
+        onClose={handleClose}
+        store={failingStore}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Remove Member' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Write conflict');
+    expect(handleClose).not.toHaveBeenCalled();
+  });
 });

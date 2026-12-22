@@ -51,7 +51,6 @@ const NAVIGATION_ITEMS = [
 ] as const;
 
 export function StudioCampaignRail({
-  onCapability,
   onSearch,
   onQuickCapture,
   onRelationshipWeb,
@@ -193,14 +192,11 @@ export function StudioCampaignRail({
             <span>Change theme</span>
           </button>
         ) : null}
-        {!isPlayerView && (
+        {!isPlayerView && onSettings && (
           <button
             aria-label="Campaign settings"
             className={styles.settings}
-            onClick={() => {
-              if (onSettings) onSettings();
-              else onCapability('campaign.settings.open');
-            }}
+            onClick={onSettings}
             type="button"
           >
             <Settings size={18} />

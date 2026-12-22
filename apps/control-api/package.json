@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "express": "^5.2.1",
+    "express-rate-limit": "^8.7.6",
     "helmet": "^8.3.0",
     "ioredis": "^5.11.1",
     "openid-client": "^6.8.8",
@@ -27,7 +28,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.16.0",
     "eslint": "^10.10.0",
     "globals": "^17.6.0",
