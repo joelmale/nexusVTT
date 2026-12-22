@@ -56,8 +56,12 @@ export function calculateItemsWealth(items: readonly CampaignItem[]): number {
   }, 0);
 }
 
+function normalizePartySize(partySize: number): number {
+  return partySize <= 0 ? 4 : partySize;
+}
+
 export function getExpectedWealthRange(partySize: number, averageLevel: number): ExpectedWealthRange {
-  const size = Math.max(1, partySize);
+  const size = normalizePartySize(partySize);
   const clampedLevel = Math.max(1, Math.min(20, Math.round(averageLevel)));
   const row = WEALTH_BY_LEVEL[clampedLevel - 1] || WEALTH_BY_LEVEL[0];
 
@@ -113,7 +117,7 @@ export function evaluatePartyWealth(
 
   return {
     totalGp,
-    partySize: Math.max(1, partySize),
+    partySize: normalizePartySize(partySize),
     averageLevel,
     range,
     status,

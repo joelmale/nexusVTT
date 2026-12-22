@@ -1,5 +1,6 @@
 import {
   campaignObjectRefKey,
+  type MapSettings,
   type CampaignEntry,
   type CampaignObjectRef,
   type SceneTemplate,
@@ -11,7 +12,21 @@ import type {
   EncounterMonsterStats,
   SessionStepViewModel,
 } from '@/features/session-plan/sessionPlanModels';
+import { toCommandSelectValue } from '@/features/session-plan/stepCommand';
 import { mentionsToPlainText } from '@/lib/mentions';
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export class PublishValidationError extends Error {
+  readonly stepId?: string;
+
+  constructor(message: string, stepId?: string) {
+    super(message);
+    this.name = 'PublishValidationError';
+    this.stepId = stepId;
+  }
+}
 
 interface UserProfile {
   id: string;
@@ -372,10 +387,17 @@ async function ensureEntry(
       (object) => object.id === step.objectId,
     );
     if (!linked)
-      throw new Error(
+      throw new PublishValidationError(
         `Link the missing campaign object for "${step.title}" before publishing.`,
+        step.id,
       );
     return linked;
+  }
+  if (step.command === 'reveal-entry') {
+    throw new PublishValidationError(
+      `Select a target entry for "${step.title}" before publishing.`,
+      step.id,
+    );
   }
   const objectId = await sourceUuid(`entry:${campaignId}:${step.id}`);
   const existing = existingObjects.find(
@@ -410,9 +432,19 @@ async function ensureScene(
   now: string,
   sourceKey = title,
   sceneIdOverride?: string,
+  settings: MapSettings = {},
 ): Promise<PrepObjectRecord> {
+  const collidesWithNonSceneObject = Boolean(
+    sceneIdOverride &&
+      existingObjects.some(
+        (object) =>
+          object.id === sceneIdOverride && object.kind !== 'scene-template',
+      ),
+  );
   const sceneId =
-    sceneIdOverride || (await sourceUuid(`scene:${campaignId}:${sourceKey}`));
+    sceneIdOverride && !collidesWithNonSceneObject
+      ? sceneIdOverride
+      : await sourceUuid(`scene:${campaignId}:${sourceKey}`);
   const existing = existingObjects.find(
     (object) => object.kind === 'scene-template' && object.id === sceneId,
   );
@@ -420,10 +452,28 @@ async function ensureScene(
     const detail = await request<{ revision: { data: SceneTemplate } }>(
       `/api/campaigns/${campaignId}/prep/objects/${existing.id}`,
     );
-    if (detail.revision.data.backgroundAssetRef.assetId === mapAsset.id)
+    const previous = detail.revision.data;
+    const grid = { ...previous.grid, ...settings.grid };
+    const lighting = { ...previous.lighting, ...settings.lighting };
+    const fogPreset = settings.fogPreset
+      ? {
+          mode:
+            settings.fogPreset === 'clear'
+              ? ('off' as const)
+              : ('concealed' as const),
+          revealedShapes: [] as unknown[],
+        }
+      : previous.fogPreset;
+    if (previous.backgroundAssetRef.assetId === mapAsset.id &&
+        JSON.stringify(previous.grid ?? {}) === JSON.stringify(grid) &&
+        JSON.stringify(previous.lighting ?? {}) === JSON.stringify(lighting) &&
+        JSON.stringify(previous.fogPreset) === JSON.stringify(fogPreset))
       return existing;
     return revisePrepObject(campaignId, existing, {
-      ...detail.revision.data,
+      ...previous,
+      grid,
+      lighting,
+      fogPreset,
       revision: existing.currentRevision + 1,
       backgroundAssetRef: { target: 'asset', assetId: mapAsset.id },
       updatedAt: now,
@@ -443,14 +493,16 @@ async function ensureScene(
       offsetX: 0,
       offsetY: 0,
       snapToGrid: true,
+      ...settings.grid,
     },
     lighting: {
       enabled: true,
       globalIllumination: false,
       ambientLight: 0.35,
       darkness: 0.65,
+      ...settings.lighting,
     },
-    fogPreset: { mode: 'concealed', revealedShapes: [] },
+    fogPreset: { mode: settings.fogPreset === 'clear' ? 'off' : 'concealed', revealedShapes: [] },
     createdAt: now,
     updatedAt: now,
   };
@@ -463,6 +515,7 @@ export interface CreateSceneTemplateInput {
   campaignId: string;
   mapTitle: string;
   assetId?: string;
+  mapImagePath?: string;
   pinLabel?: string;
   grid?: {
     enabled?: boolean;
@@ -485,18 +538,41 @@ export interface CreateSceneTemplateInput {
   };
 }
 
+function isBundledOrPathAssetId(assetId: string): boolean {
+  return (
+    assetId.startsWith('default-map-') ||
+    assetId.startsWith('library:') ||
+    assetId.startsWith('demo-') ||
+    assetId.startsWith('/') ||
+    assetId.startsWith('http://') ||
+    assetId.startsWith('https://')
+  );
+}
+
 /**
  * Creates a new scene template from an authored campaign map.
  */
 export async function createSceneTemplateFromMap(
   input: CreateSceneTemplateInput,
 ): Promise<PrepObjectRecord> {
-  await ensureSession();
+  const profile = await ensureSession();
   const now = new Date().toISOString();
   const sceneTitle = input.pinLabel
     ? `${input.mapTitle} - ${input.pinLabel}`
     : input.mapTitle;
-  const assetId = input.assetId ?? 'demo-map-scene';
+  let assetId = input.assetId ?? 'demo-map-scene';
+  if (input.mapImagePath && (!input.assetId || isBundledOrPathAssetId(assetId))) {
+    const assetResponse = await request<{ assets: UserAsset[] }>(
+      `/api/user/${encodeURIComponent(profile.id)}/assets`,
+      { cache: 'no-store' },
+    );
+    const uploaded = await ensureMapAsset(
+      profile.id,
+      [...assetResponse.assets],
+      input.mapImagePath,
+    );
+    assetId = uploaded.id;
+  }
   const fogMode =
     input.fogPreset?.mode ??
     (input.fogPreset?.preset === 'clear' ? 'off' : 'concealed');
@@ -567,6 +643,7 @@ async function buildContractSteps(
   const result: SessionPlanStep[] = [];
 
   for (const step of orderedSteps) {
+    const command = toCommandSelectValue(step.command);
     const base = {
       id: crypto.randomUUID(),
       title: step.title,
@@ -578,7 +655,7 @@ async function buildContractSteps(
       track: step.track,
     };
 
-    if (step.command === 'Open note') {
+    if (command === 'reveal-entry') {
       const entry = await ensureEntry(campaignId, existingObjects, step, now);
       result.push({
         ...base,
@@ -588,12 +665,14 @@ async function buildContractSteps(
       continue;
     }
 
-    if (step.command === 'Activate scene') {
-      const existingScene = existingObjects.find(
-        (object) =>
-          object.kind === 'scene-template' &&
-          object.id === step.sceneTemplateId,
-      );
+    if (command === 'open-scene') {
+      const sceneTargetId = step.sceneTemplateId || step.objectId;
+      const existingScene = sceneTargetId
+        ? existingObjects.find(
+            (object) =>
+              object.kind === 'scene-template' && object.id === sceneTargetId,
+          )
+        : undefined;
       if (
         existingScene &&
         !step.mapAssetId &&
@@ -629,7 +708,28 @@ async function buildContractSteps(
           now,
           step.objectId || step.id,
           step.sceneTemplateId,
+          step.mapSettings,
         );
+        if (
+          !isBundledOrPathAssetId(mapAsset.id) &&
+          !assets.some((item) => item.id === mapAsset.id)
+        ) {
+          const check = await fetch(
+            `/api/campaigns/${encodeURIComponent(campaignId)}/prep/assets/${encodeURIComponent(mapAsset.id)}`,
+            { credentials: 'include' },
+          );
+          if (check.status === 404) {
+            throw new PublishValidationError(
+              `The map asset for "${step.title}" is missing. Restore or re-upload the map before publishing.`,
+              step.id,
+            );
+          }
+          if (!check.ok) {
+            throw new Error(
+              `Could not verify the map asset for "${step.title}". Please try again.`,
+            );
+          }
+        }
         result.push({
           ...base,
           type: 'activate-scene',
@@ -637,30 +737,34 @@ async function buildContractSteps(
         });
         continue;
       }
-      throw new Error(
+      throw new PublishValidationError(
         `Select a map or linked scene for "${step.title}" before publishing.`,
+        step.id,
       );
     }
 
-    if (step.command === 'Deploy encounter') {
-      if (!step.encounterId)
-        throw new Error(
-          `Select the encounter for "${step.title}" before publishing.`,
+    if (command === 'deploy-encounter') {
+      const encounterId = step.encounterId || step.objectId;
+      if (!encounterId || !UUID_PATTERN.test(encounterId))
+        throw new PublishValidationError(
+          `Select a valid campaign encounter for "${step.title}" before publishing.`,
+          step.id,
         );
       const { encounterRef } = await materializeEncounter(
         campaignId,
-        step.encounterId,
+        encounterId,
         step.encounterMonsters ?? [],
       );
       result.push({ ...base, type: 'deploy-encounter', encounterRef });
       continue;
     }
 
-    if (step.command === 'Share handout' || step.command === 'share-handout') {
+    if (command === 'share-handout') {
       const publicText = mentionsToPlainText(step.handoutBody ?? '').trim();
       if (step.visibility !== 'shared' || !step.title.trim() || !publicText) {
-        throw new Error(
+        throw new PublishValidationError(
           'Choose a shared handout with a player title and text before publishing.',
+          step.id,
         );
       }
       const asset = await ensureTextAsset(
@@ -733,6 +837,7 @@ export async function publishSessionPlan(
   const [assetResponse, objectResponse] = await Promise.all([
     request<{ assets: UserAsset[] }>(
       `/api/user/${encodeURIComponent(profile.id)}/assets`,
+      { cache: 'no-store' },
     ),
     request<{ objects: PrepObjectRecord[] }>(
       `/api/campaigns/${campaignId}/prep/objects`,
@@ -796,6 +901,16 @@ export async function publishSessionPlan(
   );
 }
 
+export interface ActiveRunSummaryInfo {
+  activationId: string;
+  sessionPlanId: string;
+  planTitle?: string | null;
+  pinnedRevision: number;
+  sessionId: string;
+  currentStepIndex: number;
+  latestPublishedRevision?: number | null;
+}
+
 export interface SessionPlanStatus {
   planId?: string;
   campaignId?: string;
@@ -803,7 +918,12 @@ export interface SessionPlanStatus {
   revision?: number;
   published: boolean;
   activeSessionId?: string;
+  activeActivationId?: string;
+  pinnedRevision?: number;
+  activeCurrentStepIndex?: number;
+  latestPublishedRevision?: number;
   isActivated?: boolean;
+  activeRuns?: ActiveRunSummaryInfo[];
 }
 
 export async function fetchSessionPlanStatus(input: {
@@ -825,20 +945,84 @@ export async function fetchSessionPlanStatus(input: {
     };
   }
 
-  const activeRes = await request<{
+  let activeRes: {
     activation?: {
       id: string;
       sessionId: string;
       sessionPlanId: string;
+      planRevision?: number;
+      currentStepIndex?: number;
       status: string;
     };
-  }>(`/api/campaigns/${input.campaignId}/session-plans/active`).catch(
-    () => null,
-  );
+    latestPublishedRevision?: number;
+  } | null = null;
+  let activeRuns: ActiveRunSummaryInfo[] | undefined;
+
+  const activeResponse = await fetch(
+    `/api/campaigns/${input.campaignId}/session-plans/active`,
+    {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    },
+  ).catch(() => null);
+
+  if (activeResponse?.ok) {
+    activeRes = (await activeResponse.json().catch(() => null)) as typeof activeRes;
+  } else if (activeResponse?.status === 409) {
+    const listRes = await request<{
+      activations?: Array<{
+        activation: {
+          id: string;
+          sessionPlanId: string;
+          planRevision: number;
+          sessionId: string;
+          currentStepIndex: number;
+          status: string;
+        };
+        planTitle?: string | null;
+        latestPublishedRevision?: number | null;
+      }>;
+    }>(`/api/campaigns/${input.campaignId}/session-plans/activations`).catch(
+      () => null,
+    );
+    if (listRes?.activations) {
+      activeRuns = listRes.activations.map((item) => ({
+        activationId: item.activation.id,
+        sessionPlanId: item.activation.sessionPlanId,
+        planTitle: item.planTitle,
+        pinnedRevision: item.activation.planRevision,
+        sessionId: item.activation.sessionId,
+        currentStepIndex: item.activation.currentStepIndex,
+        latestPublishedRevision: item.latestPublishedRevision,
+      }));
+      const matching = activeRuns.find((run) => run.sessionPlanId === plan.id);
+      if (matching) {
+        activeRes = {
+          activation: {
+            id: matching.activationId,
+            sessionId: matching.sessionId,
+            sessionPlanId: matching.sessionPlanId,
+            planRevision: matching.pinnedRevision,
+            currentStepIndex: matching.currentStepIndex,
+            status: 'active',
+          },
+          ...(typeof matching.latestPublishedRevision === 'number'
+            ? { latestPublishedRevision: matching.latestPublishedRevision }
+            : {}),
+        };
+      }
+    }
+  }
 
   const isActivated =
     activeRes?.activation?.sessionPlanId === plan.id &&
     activeRes.activation.status === 'active';
+  const latestPublishedRevision =
+    typeof activeRes?.latestPublishedRevision === 'number'
+      ? activeRes.latestPublishedRevision
+      : plan.status === 'ready'
+        ? plan.currentRevision
+        : undefined;
 
   return {
     planId: plan.id,
@@ -848,6 +1032,20 @@ export async function fetchSessionPlanStatus(input: {
     published: plan.status === 'ready',
     activeSessionId: activeRes?.activation?.sessionId,
     isActivated,
+    ...(isActivated && activeRes?.activation?.id
+      ? { activeActivationId: activeRes.activation.id }
+      : {}),
+    ...(isActivated && typeof activeRes?.activation?.planRevision === 'number'
+      ? { pinnedRevision: activeRes.activation.planRevision }
+      : {}),
+    ...(isActivated &&
+    typeof activeRes?.activation?.currentStepIndex === 'number'
+      ? { activeCurrentStepIndex: activeRes.activation.currentStepIndex }
+      : {}),
+    ...(latestPublishedRevision !== undefined
+      ? { latestPublishedRevision }
+      : {}),
+    ...(activeRuns ? { activeRuns } : {}),
   };
 }
 

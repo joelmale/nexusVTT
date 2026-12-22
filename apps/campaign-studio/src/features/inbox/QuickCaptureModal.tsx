@@ -224,6 +224,12 @@ export function QuickCaptureModal({
         </div>
 
         <div className={styles.body}>
+          {!store?.editable ? (
+            <p className={styles.hint} role="status">
+              Read-only campaign: Quick Capture is disabled in demo or viewer
+              mode.
+            </p>
+          ) : null}
           {errorMessage ? (
             <div className={styles.errorAlert} role="alert">
               {errorMessage}

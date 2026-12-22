@@ -1,11 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import BookOpen from 'lucide-react/dist/esm/icons/book-open';
+import ExternalLink from 'lucide-react/dist/esm/icons/external-link';
 
 import type { CampaignEntry } from '@nexus/game-contracts';
 
 import { campaignPrepClient } from '@/services/campaignPrepClient';
 import type { PanelComponentProps } from '@/services/panelRegistry';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
 import styles from './CampaignEntryPanel.module.css';
+
+function studioSectionForKind(kind: CampaignEntry['kind'] | undefined): string {
+  switch (kind) {
+    case 'npc':
+      return 'npcs';
+    case 'faction':
+      return 'factions';
+    case 'quest':
+      return 'quests';
+    case 'location':
+      return 'world';
+    default:
+      return 'notes';
+  }
+}
 
 function collectLexicalText(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(collectLexicalText);
@@ -16,8 +33,15 @@ function collectLexicalText(value: unknown): string[] {
 }
 
 export const CampaignEntryPanel: React.FC<PanelComponentProps> = ({ link }) => {
-  const [entry, setEntry] = useState<CampaignEntry | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const requestKey = `${link.campaignId ?? ''}:${link.id}:${link.revision ?? ''}`;
+  const [loadState, setLoadState] = useState<{
+    requestKey: string;
+    entry: CampaignEntry | null;
+    error: string | null;
+  }>({ requestKey, entry: null, error: null });
+
+  const entry = loadState.requestKey === requestKey ? loadState.entry : null;
+  const error = loadState.requestKey === requestKey ? loadState.error : null;
 
   useEffect(() => {
     let active = true;
@@ -28,32 +52,44 @@ export const CampaignEntryPanel: React.FC<PanelComponentProps> = ({ link }) => {
     }
 
     void campaignPrepClient
-      .getCampaignEntry(link.campaignId, link.id)
+      .getCampaignEntry(link.campaignId, link.id, link.revision)
       .then((response) => {
         if (active) {
-          setError(null);
-          setEntry(response.revision.data);
+          setLoadState({
+            requestKey,
+            entry: response.revision.data,
+            error: null,
+          });
         }
       })
       .catch((loadError: unknown) => {
         if (active) {
-          setError(
-            loadError instanceof Error
-              ? loadError.message
-              : 'Failed to load campaign entry.',
-          );
+          setLoadState({
+            requestKey,
+            entry: null,
+            error:
+              loadError instanceof Error
+                ? loadError.message
+                : 'Failed to load campaign entry.',
+          });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [link.campaignId, link.id]);
+  }, [link.campaignId, link.id, link.revision, requestKey]);
 
   const content = useMemo(
     () => (entry ? collectLexicalText(entry.content.value).join(' ') : ''),
     [entry],
   );
+
+  const studioLatestHref = useMemo(() => {
+    if (!link.campaignId) return undefined;
+    const section = studioSectionForKind(entry?.kind);
+    return buildCampaignStudioUrl(link.campaignId, section);
+  }, [link.campaignId, entry?.kind]);
 
   if (!link.campaignId) {
     return (
@@ -64,19 +100,53 @@ export const CampaignEntryPanel: React.FC<PanelComponentProps> = ({ link }) => {
   }
 
   if (error) {
-    return <div className={styles.message}>{error}</div>;
+    return (
+      <div className={styles.message} role="alert">
+        <p>{error}</p>
+        {studioLatestHref && (
+          <a
+            className={styles.studioLink}
+            href={studioLatestHref}
+            rel="noopener noreferrer"
+            target="_blank"
+          >
+            View latest in Studio <ExternalLink aria-hidden="true" size={12} />
+          </a>
+        )}
+      </div>
+    );
   }
 
   if (!entry) {
     return <div className={styles.message}>Loading campaign entry...</div>;
   }
 
+  const displayedRevision = link.revision ?? entry.revision;
+
   return (
     <article className={styles.entry}>
       <header className={styles.header}>
         <BookOpen aria-hidden="true" size={18} />
-        <div>
-          <span className={styles.kind}>{entry.kind}</span>
+        <div className={styles.headerBody}>
+          <div className={styles.metaRow}>
+            <span className={styles.kind}>{entry.kind}</span>
+            {link.revision !== undefined && (
+              <span className={styles.pinnedBadge}>
+                Pinned r{displayedRevision}
+              </span>
+            )}
+            {studioLatestHref && (
+              <a
+                className={styles.studioLink}
+                href={studioLatestHref}
+                rel="noopener noreferrer"
+                target="_blank"
+              >
+                View latest in Studio{' '}
+                <ExternalLink aria-hidden="true" size={12} />
+              </a>
+            )}
+          </div>
           <h2>{entry.title}</h2>
         </div>
       </header>

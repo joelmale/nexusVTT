@@ -3,6 +3,7 @@ import Check from 'lucide-react/dist/esm/icons/check';
 import ChevronDown from 'lucide-react/dist/esm/icons/chevron-down';
 import ChevronRight from 'lucide-react/dist/esm/icons/chevron-right';
 import Clock3 from 'lucide-react/dist/esm/icons/clock-3';
+import ExternalLink from 'lucide-react/dist/esm/icons/external-link';
 import Eye from 'lucide-react/dist/esm/icons/eye';
 import FilePenLine from 'lucide-react/dist/esm/icons/file-pen-line';
 import FileText from 'lucide-react/dist/esm/icons/file-text';
@@ -11,6 +12,7 @@ import Link2 from 'lucide-react/dist/esm/icons/link-2';
 import ListFilter from 'lucide-react/dist/esm/icons/list-filter';
 import MessageSquareText from 'lucide-react/dist/esm/icons/message-square-text';
 import MoreHorizontal from 'lucide-react/dist/esm/icons/more-horizontal';
+import PanelRightOpen from 'lucide-react/dist/esm/icons/panel-right-open';
 import Play from 'lucide-react/dist/esm/icons/play';
 import Plus from 'lucide-react/dist/esm/icons/plus';
 import RotateCcw from 'lucide-react/dist/esm/icons/rotate-ccw';
@@ -20,7 +22,8 @@ import Sparkles from 'lucide-react/dist/esm/icons/sparkles';
 import Swords from 'lucide-react/dist/esm/icons/swords';
 import Trash2 from 'lucide-react/dist/esm/icons/trash-2';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
-import { useContext, useMemo, useRef, useState } from 'react';
+import X from 'lucide-react/dist/esm/icons/x';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { CapabilityId } from '@/features/capability-notice';
@@ -29,6 +32,7 @@ import {
   type CampaignFixtureBundle,
   type CampaignSession,
 } from '@/demo/fixture-registry';
+import { MentionTextarea } from '@/features/mentions/MentionTextarea';
 import { RevisionHistoryModal } from '@/features/revisions/RevisionHistoryModal';
 import { createReadOnlyStore } from '@/features/section-shell/bundleStore';
 import {
@@ -36,8 +40,11 @@ import {
   type SectionContextValue,
 } from '@/features/section-shell/SectionContext';
 import { RunSheetExportModal } from '@/features/sessions/export/RunSheetExportModal';
+import { SessionPlannerModal } from '@/features/sessions/SessionPlannerModal';
 
+import { resolveEncounterMonsters } from './buildSessionPlanModel';
 import type {
+  DependencyViewModel,
   LibraryObject,
   LibraryObjectType,
   SessionPlanViewModel,
@@ -49,14 +56,23 @@ import { toCommandSelectValue, type StepCommandType } from './stepCommand';
 interface SessionPlanProps {
   bundle?: CampaignFixtureBundle;
   session?: CampaignSession;
+  campaignId?: string;
+  activeActivationId?: string;
+  pinnedRevision?: number;
+  latestPublishedRevision?: number;
+  onArchiveSession?: () => Promise<void> | void;
   onAuthoringChange?: (
     patch: Partial<import('@/demo/ashes-of-veyra/types').SessionPlan>,
   ) => void;
   onSaveDraft?: () => void;
+  onRestorePlan?: (
+    restoredSnapshot: Record<string, unknown>,
+  ) => Promise<{ ok: boolean; error?: string }>;
   isSaving?: boolean;
   model: SessionPlanViewModel;
   onCapability: (capabilityId: CapabilityId) => void;
   onPublish?: (steps: SessionStepViewModel[]) => void;
+  canActivate?: boolean;
   onActivate?: (steps: SessionStepViewModel[]) => void;
   onBeginDraft?: () => void;
   onDirty?: () => void;
@@ -66,10 +82,12 @@ interface SessionPlanProps {
   isDirty?: boolean;
   publishState?: 'idle' | 'publishing' | 'published' | 'error';
   activateState?: 'idle' | 'activating' | 'activated' | 'error';
+  syncVersion?: number;
+  invalidStepId?: string;
 }
 
 type WorkspaceTab = 'run-sheet' | 'notes' | 'player-facing' | 'attachments';
-type InspectorTab = 'details' | 'references' | 'chat-prep';
+type InspectorTab = 'details' | 'references';
 
 const TYPE_ICONS: Record<LibraryObjectType, typeof FileText> = {
   encounter: Swords,
@@ -96,13 +114,20 @@ interface BacklinkItem {
 export function SessionPlan({
   bundle,
   session,
+  campaignId,
+  activeActivationId,
+  pinnedRevision,
+  latestPublishedRevision,
+  onArchiveSession,
   onAuthoringChange,
   onSaveDraft,
+  onRestorePlan,
   isSaving = false,
   model,
   onCapability,
   onPublish,
   onActivate,
+  canActivate = Boolean(onActivate || !onPublish),
   onBeginDraft,
   onDirty,
   onStepsChange,
@@ -111,6 +136,8 @@ export function SessionPlan({
   isDirty = false,
   publishState = 'idle',
   activateState = 'idle',
+  syncVersion = 0,
+  invalidStepId,
 }: SessionPlanProps) {
   const sectionContext = useContext(SectionContext);
   const [libraryTab, setLibraryTab] = useState<'campaign' | 'compendium'>(
@@ -135,7 +162,6 @@ export function SessionPlan({
   );
   const [steps, setSteps] = useState(model.steps);
   const [reorderMode, setReorderMode] = useState(false);
-  const dependencies = model.dependencies;
   const [checklist, setChecklist] = useState(model.checklist);
   const [visibility, setVisibility] = useState<'dm-only' | 'shared'>(
     model.authoring?.defaultVisibility ?? 'dm-only',
@@ -148,6 +174,75 @@ export function SessionPlan({
 
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+  const [isPlannerOpen, setIsPlannerOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isInspectorDrawerOpen, setIsInspectorDrawerOpen] = useState(false);
+  const [copiedPlanLink, setCopiedPlanLink] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const librarySearchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (isMoreMenuOpen) setIsMoreMenuOpen(false);
+        if (isInspectorDrawerOpen) setIsInspectorDrawerOpen(false);
+      } else if (
+        event.key === '/' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
+        const target = event.target as HTMLElement | null;
+        const tag = target?.tagName;
+        if (
+          tag !== 'INPUT' &&
+          tag !== 'TEXTAREA' &&
+          tag !== 'SELECT' &&
+          !target?.isContentEditable
+        ) {
+          event.preventDefault();
+          librarySearchRef.current?.focus();
+        }
+      }
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (
+        isMoreMenuOpen &&
+        moreMenuRef.current &&
+        !moreMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsMoreMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [isMoreMenuOpen, isInspectorDrawerOpen]);
+
+  const handleCopyPublishedLink = async () => {
+    const href = typeof window !== 'undefined' ? window.location.href : '';
+    if (href && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(href);
+      } catch {
+        // Status confirmation still tells the co-DM to share the page URL.
+      }
+    }
+    setCopiedPlanLink(true);
+  };
+
+  useEffect(() => {
+    if (!syncVersion) return;
+    setSteps(model.steps);
+    setChecklist(model.checklist);
+    setVisibility(model.authoring?.defaultVisibility ?? 'dm-only');
+    setNotes(model.notes);
+    setPlayerFacing(model.playerFacing);
+    setAttachments(model.attachments);
+  }, [syncVersion, model]);
 
   const libraryObjects =
     libraryTab === 'campaign' ? model.recentObjects : model.compendiumObjects;
@@ -212,6 +307,76 @@ export function SessionPlan({
     () => filteredObjects.find((item) => item.id === selectedObjectId),
     [filteredObjects, selectedObjectId],
   );
+
+  const dependencies = useMemo<DependencyViewModel[]>(() => {
+    const knownStepIds = new Set(
+      model.steps.flatMap((s) =>
+        [s.objectId, s.encounterId, s.sceneTemplateId, s.mapId].filter(
+          (id): id is string => Boolean(id),
+        ),
+      ),
+    );
+    const map = new Map<string, DependencyViewModel>();
+    for (const dep of model.dependencies) {
+      if (!knownStepIds.has(dep.id)) {
+        map.set(dep.id, dep);
+      }
+    }
+    const resolveReady = (id: string) =>
+      availableEntities.some((o) => o.id === id) ||
+      Boolean(
+        bundle?.maps.some((m) => m.id === id) ||
+          bundle?.encounters.some((e) => e.id === id) ||
+          bundle?.sceneTemplates.some((s) => s.id === id) ||
+          bundle?.handouts.some((h) => h.id === id) ||
+          bundle?.npcs.some((n) => n.id === id) ||
+          bundle?.locations.some((l) => l.id === id),
+      );
+    const resolveLabel = (id: string, fallback: string) =>
+      availableEntities.find((o) => o.id === id)?.title ??
+      bundle?.maps.find((m) => m.id === id)?.title ??
+      bundle?.encounters.find((e) => e.id === id)?.title ??
+      bundle?.sceneTemplates.find((s) => s.id === id)?.title ??
+      bundle?.handouts.find((h) => h.id === id)?.title ??
+      bundle?.npcs.find((n) => n.id === id)?.name ??
+      bundle?.locations.find((l) => l.id === id)?.name ??
+      fallback;
+
+    for (const step of steps) {
+      const refs: Array<{ id?: string; kind: string; fallback: string }> = [
+        {
+          id: step.objectId,
+          kind: step.objectId?.split('-')[0] ?? 'object',
+          fallback: step.referenceLabel ?? step.title,
+        },
+        {
+          id: step.encounterId,
+          kind: 'encounter',
+          fallback: step.title,
+        },
+        {
+          id: step.sceneTemplateId,
+          kind: 'scene',
+          fallback: step.title,
+        },
+        {
+          id: step.mapId,
+          kind: 'map',
+          fallback: step.title,
+        },
+      ];
+      for (const ref of refs) {
+        if (!ref.id || map.has(ref.id)) continue;
+        map.set(ref.id, {
+          id: ref.id,
+          kind: ref.kind,
+          label: resolveLabel(ref.id, ref.fallback),
+          ready: resolveReady(ref.id),
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [model.dependencies, model.steps, steps, availableEntities, bundle]);
 
   const referencedEntities = useMemo<ReferencedEntityItem[]>(() => {
     const map = new Map<string, ReferencedEntityItem>();
@@ -377,7 +542,88 @@ export function SessionPlan({
     };
   }, [sectionContext, effectiveBundle, model.backHref]);
 
+  const liveSession: CampaignSession = useMemo(() => {
+    const stepKinds: Record<
+      string,
+      import('@/demo/ashes-of-veyra/types').SessionPlanStep['kind']
+    > = {
+      'Opening recap': 'recap',
+      'Activate scene': 'scene',
+      'Open note': 'note',
+      'Deploy encounter': 'encounter',
+      'Share handout': 'handout',
+      'Decision point': 'choice',
+      'Closing beat': 'closing',
+      Reminder: 'reminder',
+      reminder: 'reminder',
+      'open-scene': 'scene',
+      'activate-scene': 'scene',
+      'deploy-encounter': 'encounter',
+      'share-handout': 'handout',
+      'reveal-entry': 'note',
+      'open-entry': 'note',
+    };
+    const livePlanSteps = steps.map((s, idx) => ({
+      id: s.id,
+      order: idx + 1,
+      kind: stepKinds[s.command] ?? 'note',
+      track: s.track,
+      title: s.title,
+      durationMinutes: s.durationMinutes,
+      visibility: s.visibility,
+      body: s.body,
+      objectId: s.objectId || s.encounterId,
+      sceneTemplateId: s.sceneTemplateId,
+      mapId: s.mapId,
+    }));
+    const existingPlan = effectiveSession.plan ?? model.authoring;
+    return {
+      ...effectiveSession,
+      plan: {
+        revision: persistedRevision ?? existingPlan?.revision ?? model.revision,
+        lastEdited: existingPlan?.lastEdited ?? model.lastEditedLabel,
+        estimatedMinutes: livePlanSteps.reduce(
+          (sum, s) => sum + s.durationMinutes,
+          0,
+        ),
+        readiness: checklist,
+        dependencies: existingPlan?.dependencies ?? [],
+        steps: livePlanSteps,
+        notes: notes.trim() ? [notes] : [],
+        playerFacingSummary: playerFacing,
+        attachments: attachments.map((a) => a.id),
+        defaultVisibility: visibility,
+      },
+    };
+  }, [
+    effectiveSession,
+    model.authoring,
+    model.revision,
+    model.lastEditedLabel,
+    steps,
+    persistedRevision,
+    checklist,
+    notes,
+    playerFacing,
+    attachments,
+    visibility,
+  ]);
+
+  const resolvedCampaignId = campaignId ?? effectiveBundle.campaignId;
+  const isRealCampaign = !effectiveContext.basePath.startsWith('/demo/');
+  const vttResumeHref =
+    activateState === 'activated' && isRealCampaign && resolvedCampaignId
+      ? `/campaign-home?campaignId=${encodeURIComponent(resolvedCampaignId)}${activeActivationId ? `&activationId=${encodeURIComponent(activeActivationId)}` : ''}&open=run-sheet`
+      : undefined;
+  const showLiveDiffBadge =
+    activateState === 'activated' &&
+    pinnedRevision !== undefined &&
+    latestPublishedRevision !== undefined &&
+    pinnedRevision !== latestPublishedRevision;
+
   const completedChecks = checklist.filter((item) => item.complete).length;
+  const readinessPercent =
+    checklist.length > 0 ? (completedChecks / checklist.length) * 100 : 0;
   const publishDisabled =
     publishState === 'publishing' || (publishState === 'published' && !isDirty);
   const publishLabel =
@@ -416,7 +662,7 @@ export function SessionPlan({
     const reminder: SessionStepViewModel = {
       command: 'Reminder',
       durationMinutes: 5,
-      id: `temporary-step-${steps.length + 1}`,
+      id: crypto.randomUUID(),
       title: 'Check in with the party before the final scene',
       track: 'main',
       visibility,
@@ -448,13 +694,29 @@ export function SessionPlan({
   }
 
   function editStep(stepId: string, patch: Partial<SessionStepViewModel>) {
+    const resolvedPatch =
+      patch.encounterId && !patch.encounterMonsters && bundle
+        ? {
+            ...patch,
+            encounterMonsters: resolveEncounterMonsters(
+              bundle,
+              patch.encounterId,
+            ),
+          }
+        : patch;
     const next = steps.map((step) =>
-      step.id === stepId ? { ...step, ...patch } : step,
+      step.id === stepId ? { ...step, ...resolvedPatch } : step,
     );
     setSteps(next);
     onStepsChange?.(next);
     onDirty?.();
   }
+
+  const isCampaignMapId = (id: string) =>
+    Boolean(
+      bundle?.maps.some((m) => m.id === id) &&
+        !bundle?.sceneTemplates.some((s) => s.id === id),
+    );
 
   function handleInsertObjectIntoPlan() {
     if (!selectedObject) return;
@@ -466,22 +728,31 @@ export function SessionPlan({
           : selectedObject.type === 'handout'
             ? 'share-handout'
             : 'reveal-entry';
+    const encounterMonsters =
+      selectedObject.type === 'encounter' && bundle
+        ? resolveEncounterMonsters(bundle, selectedObject.id)
+        : undefined;
 
     const newStep: SessionStepViewModel = {
       body: `Reference: ${selectedObject.title}`,
       command: cmd,
       durationMinutes: 10,
-      id: `inserted-step-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      id: crypto.randomUUID(),
       objectId: selectedObject.id,
       referenceLabel: selectedObject.title,
       title: selectedObject.title,
       track: 'main',
       visibility,
       ...(selectedObject.type === 'encounter'
-        ? { encounterId: selectedObject.id }
+        ? {
+            encounterId: selectedObject.id,
+            ...(encounterMonsters?.length ? { encounterMonsters } : {}),
+          }
         : {}),
       ...(selectedObject.type === 'scene'
-        ? { sceneTemplateId: selectedObject.id }
+        ? isCampaignMapId(selectedObject.id)
+          ? { mapId: selectedObject.id, sceneTemplateId: undefined }
+          : { sceneTemplateId: selectedObject.id, mapId: undefined }
         : {}),
     };
 
@@ -502,6 +773,10 @@ export function SessionPlan({
           : selectedObject.type === 'handout'
             ? 'share-handout'
             : 'reveal-entry';
+    const encounterMonsters =
+      selectedObject.type === 'encounter' && bundle
+        ? resolveEncounterMonsters(bundle, selectedObject.id)
+        : undefined;
 
     const next = steps.map((step) => {
       if (step.id !== selectedStepId) return step;
@@ -511,10 +786,15 @@ export function SessionPlan({
         objectId: selectedObject.id,
         referenceLabel: selectedObject.title,
         ...(selectedObject.type === 'encounter'
-          ? { encounterId: selectedObject.id }
+          ? {
+              encounterId: selectedObject.id,
+              ...(encounterMonsters?.length ? { encounterMonsters } : {}),
+            }
           : {}),
         ...(selectedObject.type === 'scene'
-          ? { sceneTemplateId: selectedObject.id }
+          ? isCampaignMapId(selectedObject.id)
+            ? { mapId: selectedObject.id, sceneTemplateId: undefined }
+            : { sceneTemplateId: selectedObject.id, mapId: undefined }
           : {}),
       };
     });
@@ -556,19 +836,21 @@ export function SessionPlan({
   }
 
   return (
-    <div className={styles.layout}>
-      <aside className={styles.library} aria-label="Campaign object library">
-        <div className={styles.libraryHeader}>
-          <div className={styles.searchWrap}>
-            <Search aria-hidden="true" size={15} />
-            <input
-              aria-label="Search campaign objects"
-              onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search objects"
-              value={search}
-            />
-            <kbd>Ctrl K</kbd>
-          </div>
+    <SectionContext.Provider value={effectiveContext}>
+      <div className={styles.layout}>
+        <aside className={styles.library} aria-label="Campaign object library">
+          <div className={styles.libraryHeader}>
+            <div className={styles.searchWrap}>
+              <Search aria-hidden="true" size={15} />
+              <input
+                aria-label="Search campaign objects"
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search objects"
+                ref={librarySearchRef}
+                value={search}
+              />
+              <kbd title="Press / to focus object search">/</kbd>
+            </div>
           <div className={styles.segmented}>
             {(['campaign', 'compendium'] as const).map((tab) => (
               <button
@@ -746,22 +1028,87 @@ export function SessionPlan({
               </div>
             </div>
             <div className={styles.draftActions}>
-              <button className={styles.draftButton} type="button">
+              <span className={styles.statusBadge}>
                 {publishState === 'published' && !isDirty
                   ? `Published (rev ${model.revision})`
                   : persistedRevision !== undefined
                     ? `Draft from rev ${persistedRevision}`
-                    : 'Draft'}{' '}
-                <ChevronDown size={14} />
-              </button>
+                    : 'Draft'}
+              </span>
               <button
-                aria-label="More session actions"
-                className={styles.iconButton}
-                title="More session actions"
+                aria-controls="session-plan-inspector"
+                aria-expanded={isInspectorDrawerOpen}
+                className={styles.inspectorToggle}
+                onClick={() => setIsInspectorDrawerOpen((prev) => !prev)}
                 type="button"
               >
-                <MoreHorizontal size={17} />
+                <PanelRightOpen size={14} /> Inspector
               </button>
+              <div className={styles.moreMenuWrap} ref={moreMenuRef}>
+                <button
+                  aria-expanded={isMoreMenuOpen}
+                  aria-haspopup="menu"
+                  aria-label="More session actions"
+                  className={styles.iconButton}
+                  onClick={() => setIsMoreMenuOpen((prev) => !prev)}
+                  title="More session actions"
+                  type="button"
+                >
+                  <MoreHorizontal size={17} />
+                </button>
+                {isMoreMenuOpen && (
+                  <div
+                    aria-label="More session actions"
+                    className={styles.moreMenu}
+                    role="menu"
+                  >
+                    <button
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        setIsPreviewOpen(true);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Export Run Sheet
+                    </button>
+                    {effectiveContext.store.editable && session && (
+                      <button
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          setIsPlannerOpen(true);
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        Edit in Planner
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        setIsMoreMenuOpen(false);
+                        setIsHistoryOpen(true);
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      View History
+                    </button>
+                    {onArchiveSession && (
+                      <button
+                        onClick={() => {
+                          setIsMoreMenuOpen(false);
+                          void onArchiveSession();
+                        }}
+                        role="menuitem"
+                        type="button"
+                      >
+                        Archive
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
           <div className={styles.tabBar}>
@@ -846,6 +1193,7 @@ export function SessionPlan({
                     <StepRow
                       availableEntities={availableEntities}
                       index={index}
+                      isCampaignMapId={isCampaignMapId}
                       isSelected={selected}
                       key={step.id}
                       onDelete={() => deleteStep(step.id)}
@@ -880,6 +1228,7 @@ export function SessionPlan({
                         <StepRow
                           availableEntities={availableEntities}
                           index={index}
+                          isCampaignMapId={isCampaignMapId}
                           isParallel
                           isSelected={selected}
                           key={step.id}
@@ -948,6 +1297,21 @@ export function SessionPlan({
               role="status"
             >
               {publishMessage}
+              {publishState === 'error' && invalidStepId && (
+                <>
+                  {' '}
+                  <button
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setWorkspaceTab('run-sheet');
+                      setSelectedStepId(invalidStepId);
+                    }}
+                    type="button"
+                  >
+                    Jump to step
+                  </button>
+                </>
+              )}
             </p>
           )}
           <div className={styles.mobileActionsGroup}>
@@ -974,62 +1338,108 @@ export function SessionPlan({
               </button>
             )}
             {(publishState === 'published' ||
-              persistedRevision !== undefined) && (
-              <button
-                className={styles.mobileActivateButton}
-                disabled={
-                  activateState === 'activating' ||
-                  isDirty ||
-                  isSaving ||
-                  publishState !== 'published'
-                }
-                onClick={() =>
-                  onActivate
-                    ? onActivate(steps)
-                    : onCapability('session-plan.activate')
-                }
-                type="button"
-              >
-                {activateState === 'activated' ? (
-                  <RotateCcw size={15} />
-                ) : (
-                  <Play size={15} />
-                )}
-                {activateState === 'activating'
-                  ? 'Activating in VTT...'
-                  : activateState === 'activated'
-                    ? 'Restart run in VTT'
-                    : 'Play in VTT'}
-              </button>
-            )}
+              persistedRevision !== undefined ||
+              activateState === 'activated') &&
+              (onPublish && !canActivate ? (
+                <button
+                  className={styles.mobileDraftButton}
+                  onClick={() => void handleCopyPublishedLink()}
+                  type="button"
+                >
+                  <Link2 size={15} />
+                  {copiedPlanLink
+                    ? 'Copied plan link'
+                    : 'Copy published plan link'}
+                </button>
+              ) : (
+                <>
+                  {vttResumeHref && (
+                    <a className={styles.openTableLink} href={vttResumeHref}>
+                      <ExternalLink size={15} /> Open table and run sheet
+                    </a>
+                  )}
+                  <button
+                    className={styles.mobileActivateButton}
+                    disabled={
+                      activateState === 'activating' ||
+                      isDirty ||
+                      isSaving ||
+                      publishState !== 'published'
+                    }
+                    onClick={() =>
+                      onActivate
+                        ? onActivate(steps)
+                        : onCapability('session-plan.activate')
+                    }
+                    type="button"
+                  >
+                    {activateState === 'activated' ? (
+                      <RotateCcw size={15} />
+                    ) : (
+                      <Play size={15} />
+                    )}
+                    {activateState === 'activating'
+                      ? 'Activating in VTT...'
+                      : activateState === 'activated'
+                        ? 'Restart run in VTT'
+                        : 'Play in VTT'}
+                  </button>
+                </>
+              ))}
           </div>
+          {showLiveDiffBadge && (
+            <p className={styles.liveRevisionBadge} role="status">
+              Live r{pinnedRevision} · Published r{latestPublishedRevision}
+            </p>
+          )}
+          {copiedPlanLink && onPublish && !canActivate && (
+            <p className={styles.mobilePublishMessage} role="status">
+              Published plan link copied for the campaign owner.
+            </p>
+          )}
         </div>
       </main>
 
-      <aside className={styles.inspector} aria-label="Session details">
+      {isInspectorDrawerOpen && (
+        <div
+          aria-hidden="true"
+          className={styles.inspectorBackdrop}
+          onClick={() => setIsInspectorDrawerOpen(false)}
+        />
+      )}
+
+      <aside
+        aria-label="Session details"
+        className={`${styles.inspector} ${isInspectorDrawerOpen ? styles.inspectorOpen : ''}`}
+        id="session-plan-inspector"
+      >
+        <div className={styles.inspectorDrawerHeader}>
+          <strong>Session Details</strong>
+          <button
+            aria-label="Close inspector"
+            className={styles.iconButton}
+            onClick={() => setIsInspectorDrawerOpen(false)}
+            type="button"
+          >
+            <X size={16} />
+          </button>
+        </div>
         <div className={styles.inspectorTabs}>
           {(
             [
               ['details', 'Details'],
               ['references', 'References'],
-              ['chat-prep', 'Chat Prep'],
             ] as Array<[InspectorTab, string]>
           ).map(([tab, label]) => (
             <button
               aria-selected={inspectorTab === tab}
               className={inspectorTab === tab ? styles.activeTab : ''}
               key={tab}
-              onClick={() => {
-                setInspectorTab(tab);
-                if (tab === 'chat-prep') onCapability('session-plan.chat-prep');
-              }}
+              onClick={() => setInspectorTab(tab)}
               role="tab"
               type="button"
             >
               {label}
-              {tab === 'chat-prep' && (
-                <span className={styles.betaBadge}>Experimental</span>
-              )}
             </button>
           ))}
         </div>
@@ -1094,28 +1504,6 @@ export function SessionPlan({
                 </div>
               </InspectorSection>
             </div>
-          ) : inspectorTab === 'chat-prep' ? (
-            <div
-              aria-label="Chat prep experimental tab"
-              className={styles.chatPrepPane}
-            >
-              <div className={styles.experimentalBadge}>
-                <Sparkles size={14} /> Experimental Feature
-              </div>
-              <h3>AI Chat Preparation</h3>
-              <p>
-                Conversational session prep with the Codex AI assistant is
-                currently experimental. You can brainstorm encounters, develop
-                NPC personas, and refine narrative pacing.
-              </p>
-              <button
-                className={styles.secondaryButton}
-                onClick={() => onCapability('session-plan.chat-prep')}
-                type="button"
-              >
-                Launch Chat Prep Assistant
-              </button>
-            </div>
           ) : (
             <>
               <InspectorSection title="Dependencies">
@@ -1142,7 +1530,7 @@ export function SessionPlan({
                 <div className={styles.progressTrack}>
                   <span
                     style={{
-                      width: `${(completedChecks / checklist.length) * 100}%`,
+                      width: `${readinessPercent}%`,
                     }}
                   />
                 </div>
@@ -1210,6 +1598,21 @@ export function SessionPlan({
               role="status"
             >
               {publishMessage}
+              {publishState === 'error' && invalidStepId && (
+                <>
+                  {' '}
+                  <button
+                    className={styles.secondaryButton}
+                    onClick={() => {
+                      setWorkspaceTab('run-sheet');
+                      setSelectedStepId(invalidStepId);
+                    }}
+                    type="button"
+                  >
+                    Jump to step
+                  </button>
+                </>
+              )}
             </p>
           )}
           <button
@@ -1235,34 +1638,66 @@ export function SessionPlan({
             </button>
           )}
           {(publishState === 'published' ||
-            persistedRevision !== undefined) && (
-            <button
-              className={styles.activateButton}
-              disabled={
-                activateState === 'activating' ||
-                isDirty ||
-                isSaving ||
-                publishState !== 'published'
-              }
-              onClick={() =>
-                onActivate
-                  ? onActivate(steps)
-                  : onCapability('session-plan.activate')
-              }
-              type="button"
-            >
-              {activateState === 'activated' ? (
-                <RotateCcw size={15} />
-              ) : (
-                <Play size={15} />
-              )}
-              {activateState === 'activating'
-                ? 'Activating in VTT...'
-                : activateState === 'activated'
-                  ? 'Restart run in VTT'
-                  : 'Play in VTT'}
-            </button>
-          )}
+            persistedRevision !== undefined ||
+            activateState === 'activated') &&
+            (onPublish && !canActivate ? (
+              <>
+                <button
+                  className={styles.draftActionButton}
+                  onClick={() => void handleCopyPublishedLink()}
+                  type="button"
+                >
+                  <Link2 size={15} />
+                  {copiedPlanLink
+                    ? 'Copied plan link'
+                    : 'Copy published plan link'}
+                </button>
+                {copiedPlanLink && (
+                  <p className={styles.publishMessage} role="status">
+                    Published plan link copied for the campaign owner.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {showLiveDiffBadge && (
+                  <p className={styles.liveRevisionBadge} role="status">
+                    Live r{pinnedRevision} · Published r{latestPublishedRevision}
+                  </p>
+                )}
+                {vttResumeHref && (
+                  <a className={styles.openTableLink} href={vttResumeHref}>
+                    <ExternalLink size={15} /> Open table and run sheet
+                  </a>
+                )}
+                <button
+                  className={styles.activateButton}
+                  disabled={
+                    activateState === 'activating' ||
+                    isDirty ||
+                    isSaving ||
+                    publishState !== 'published'
+                  }
+                  onClick={() =>
+                    onActivate
+                      ? onActivate(steps)
+                      : onCapability('session-plan.activate')
+                  }
+                  type="button"
+                >
+                  {activateState === 'activated' ? (
+                    <RotateCcw size={15} />
+                  ) : (
+                    <Play size={15} />
+                  )}
+                  {activateState === 'activating'
+                    ? 'Activating in VTT...'
+                    : activateState === 'activated'
+                      ? 'Restart run in VTT'
+                      : 'Play in VTT'}
+                </button>
+              </>
+            ))}
         </div>
       </aside>
 
@@ -1271,7 +1706,18 @@ export function SessionPlan({
           bundle={effectiveBundle}
           isOpen={isPreviewOpen}
           onClose={() => setIsPreviewOpen(false)}
-          session={effectiveSession}
+          session={liveSession}
+        />
+      )}
+
+      {isPlannerOpen && session && (
+        <SessionPlannerModal
+          basePath={effectiveContext.basePath}
+          bundle={effectiveBundle}
+          initialSession={liveSession}
+          isOpen={isPlannerOpen}
+          onClose={() => setIsPlannerOpen(false)}
+          store={effectiveContext.store}
         />
       )}
 
@@ -1292,11 +1738,55 @@ export function SessionPlan({
             kind="session"
             objectId={model.planId ?? model.sessionId ?? 'session-plan-1'}
             onClose={() => setIsHistoryOpen(false)}
+            onCommitRestore={
+              onRestorePlan ??
+              (model.sessionId
+                ? async (snapshot) => {
+                    const result = await effectiveContext.store.updateItem(
+                      'session',
+                      model.sessionId!,
+                      { plan: snapshot },
+                    );
+                    return result.ok
+                      ? { ok: true }
+                      : {
+                          ok: false,
+                          error: result.error ?? 'Failed to restore revision.',
+                        };
+                  }
+                : undefined)
+            }
+            onRestore={(snapshot) => {
+              const restored =
+                snapshot as Partial<import('@/demo/ashes-of-veyra/types').SessionPlan>;
+              if (Array.isArray(restored.readiness)) {
+                setChecklist(
+                  restored.readiness.map((item) => ({
+                    id: item.id,
+                    label: item.label,
+                    complete: Boolean(item.complete),
+                  })),
+                );
+              }
+              if (
+                restored.defaultVisibility === 'shared' ||
+                restored.defaultVisibility === 'dm-only'
+              ) {
+                setVisibility(restored.defaultVisibility);
+              }
+              if (Array.isArray(restored.notes)) {
+                setNotes(restored.notes.join('\n'));
+              }
+              if (typeof restored.playerFacingSummary === 'string') {
+                setPlayerFacing(restored.playerFacingSummary);
+              }
+            }}
             title={model.title}
           />
         </SectionContext.Provider>
       )}
     </div>
+    </SectionContext.Provider>
   );
 }
 
@@ -1472,6 +1962,7 @@ function WorkspacePlaceholder({
 interface StepRowProps {
   availableEntities?: LibraryObject[];
   index: number;
+  isCampaignMapId?: (id: string) => boolean;
   isParallel?: boolean;
   isSelected: boolean;
   onDelete?: () => void;
@@ -1488,6 +1979,7 @@ interface StepRowProps {
 function StepRow({
   availableEntities,
   index,
+  isCampaignMapId,
   isParallel = false,
   isSelected,
   onDelete,
@@ -1501,24 +1993,26 @@ function StepRow({
   totalMainSteps,
 }: StepRowProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const mentionTriggerRef = useRef<(() => void) | null>(null);
   const cmdValue = toCommandSelectValue(step.command);
 
   const availableEntitiesForCmd = useMemo(() => {
     if (!availableEntities) return [];
     switch (cmdValue) {
-      case 'deploy-encounter': {
-        const filtered = availableEntities.filter(
-          (e) => e.type === 'encounter',
+      case 'deploy-encounter':
+        return availableEntities.filter(
+          (e) =>
+            e.type === 'encounter' &&
+            !e.id.startsWith('homebrew-') &&
+            !e.id.startsWith('srd-'),
         );
-        return filtered.length > 0 ? filtered : availableEntities;
-      }
       case 'open-scene': {
         const filtered = availableEntities.filter((e) => e.type === 'scene');
-        return filtered.length > 0 ? filtered : availableEntities;
+        return filtered.length > 0 ? filtered : [];
       }
       case 'share-handout': {
         const filtered = availableEntities.filter((e) => e.type === 'handout');
-        return filtered.length > 0 ? filtered : availableEntities;
+        return filtered.length > 0 ? filtered : [];
       }
       case 'reveal-entry': {
         const filtered = availableEntities.filter(
@@ -1552,13 +2046,18 @@ function StepRow({
   }
 
   function handleInsertReference() {
+    if (!onEdit) return;
+    if (mentionTriggerRef.current) {
+      mentionTriggerRef.current();
+      return;
+    }
     const textarea = textareaRef.current;
-    if (!textarea || !onEdit) return;
+    if (!textarea) return;
     const start = textarea.selectionStart;
     const end = textarea.selectionEnd;
     const val = step.body ?? '';
     const selectedText = val.substring(start, end);
-    const replacement = selectedText ? `@[${selectedText}]` : '@[';
+    const replacement = selectedText ? `@[${selectedText}]` : '@';
     const nextVal = val.substring(0, start) + replacement + val.substring(end);
     onEdit({ body: nextVal });
     setTimeout(() => {
@@ -1724,6 +2223,7 @@ function StepRow({
                       if (!selectedId) {
                         onEdit({
                           encounterId: undefined,
+                          mapId: undefined,
                           objectId: undefined,
                           referenceLabel: undefined,
                           sceneTemplateId: undefined,
@@ -1733,13 +2233,32 @@ function StepRow({
                       const targetEntity = availableEntities?.find(
                         (e) => e.id === selectedId,
                       );
+                      const commandFields: Partial<SessionStepViewModel> =
+                        cmdValue === 'deploy-encounter'
+                          ? {
+                              encounterId: selectedId,
+                              mapId: undefined,
+                              sceneTemplateId: undefined,
+                            }
+                          : cmdValue === 'open-scene'
+                            ? isCampaignMapId?.(selectedId)
+                              ? {
+                                  encounterId: undefined,
+                                  mapId: selectedId,
+                                  sceneTemplateId: undefined,
+                                }
+                              : {
+                                  encounterId: undefined,
+                                  mapId: undefined,
+                                  sceneTemplateId: selectedId,
+                                }
+                            : {
+                                encounterId: undefined,
+                                mapId: undefined,
+                                sceneTemplateId: undefined,
+                              };
                       onEdit({
-                        ...(cmdValue === 'deploy-encounter'
-                          ? { encounterId: selectedId }
-                          : {}),
-                        ...(cmdValue === 'open-scene'
-                          ? { sceneTemplateId: selectedId }
-                          : {}),
+                        ...commandFields,
                         objectId: selectedId,
                         referenceLabel: targetEntity?.title,
                       });
@@ -1748,6 +2267,7 @@ function StepRow({
                       step.objectId ||
                       step.encounterId ||
                       step.sceneTemplateId ||
+                      step.mapId ||
                       ''
                     }
                   >
@@ -1810,10 +2330,11 @@ function StepRow({
                   @ Reference
                 </button>
               </div>
-              <textarea
+              <MentionTextarea
                 aria-label="Session step notes"
                 className={styles.editorBody}
-                onChange={(event) => onEdit?.({ body: event.target.value })}
+                onChange={(nextValue) => onEdit?.({ body: nextValue })}
+                onTriggerRef={mentionTriggerRef}
                 readOnly={!onEdit}
                 ref={textareaRef}
                 value={step.body ?? ''}

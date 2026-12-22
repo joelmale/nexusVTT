@@ -27,9 +27,11 @@
   margin-left: auto;
 }
 
-.status {
+.statusBar {
   color: var(--studio-text-muted);
   font-size: 13px;
+  line-height: 18px;
+  min-height: 18px;
 }
 
 .editable button,

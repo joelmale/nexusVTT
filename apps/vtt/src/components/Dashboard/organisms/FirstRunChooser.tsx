@@ -92,7 +92,7 @@ export const FirstRunChooser: React.FC<FirstRunChooserProps> = ({
               icon={<BookOpen size={14} />}
               className="text-xs"
             >
-              Campaign Studio
+              Browse Campaign Studio
             </Button>
           )}
         </div>

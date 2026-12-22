@@ -114,9 +114,12 @@ export function QuickNpcModal({ open, onClose, onCreated }: QuickNpcModalProps) 
       name: draft.name.trim(),
       role: draft.role.trim(),
       ancestry: draft.ancestry.trim(),
+      ...(draft.alignment.trim() ? { alignment: draft.alignment.trim() } : {}),
       motivation: draft.motivation.trim(),
       relationship: draft.relationship.trim(),
-      tags: draft.tags,
+      tags: Array.from(
+        new Set([...draft.tags, ...(draft.personalityTraits ?? [])]),
+      ),
       factionIds: [],
       locationIds: [],
       sessionIds: [],

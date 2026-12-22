@@ -6,8 +6,16 @@ import { OverflowMenu, type OverflowMenuItem } from '../atoms/OverflowMenu';
 import { ParchmentTexture } from '../atoms/ParchmentTexture';
 import { RoleRibbon } from '../atoms/RoleRibbon';
 import { WaxSeal } from '../atoms/WaxSeal';
-import { getPrepLine, getTableAction } from '../tableAction';
+import {
+  canRunTable,
+  getPrepBadges,
+  getPrepLine,
+  getTableAction,
+  isCoDmTable,
+} from '../tableAction';
 import { formatRelative } from '@/utils/formatRelative';
+import { buildCampaignStudioUrl } from '@/utils/productUrls';
+import BookOpen from 'lucide-react/dist/esm/icons/book-open';
 import Play from 'lucide-react/dist/esm/icons/play';
 
 const MAX_AVATARS = 5;
@@ -42,17 +50,20 @@ export const TableCard: React.FC<TableCardProps> = ({
   className = '',
 }) => {
   const isDm = table.role === 'dm';
+  const isOwner = canRunTable(table);
+  const isCoDm = isCoDmTable(table);
   const action = getTableAction(table, 'card');
   const playedLabel = formatRelative(table.lastPlayedAt);
   const prepLine = isDm ? getPrepLine(table) : '';
+  const prepBadges = isDm ? getPrepBadges(table) : [];
   const shown = table.roster.slice(0, MAX_AVATARS);
   const extra = table.roster.length - shown.length;
 
   const menuItems: OverflowMenuItem[] = [];
-  if (isDm && onEdit) {
+  if (isOwner && table.capabilities?.canManageMembers !== false && onEdit) {
     menuItems.push({ label: 'Rename', onSelect: () => onEdit(table) });
   }
-  if (isDm && onDelete) {
+  if (isOwner && table.capabilities?.canDelete !== false && onDelete) {
     menuItems.push({
       label: 'Delete',
       danger: true,
@@ -87,6 +98,11 @@ export const TableCard: React.FC<TableCardProps> = ({
         >
           {table.name}
         </GothicHeader>
+        {isCoDm && (
+          <p className="text-xs font-serif font-semibold text-amber-900">
+            Co-DM (Shared prep) · Owner: {table.dmName}
+          </p>
+        )}
         {!isDm && (
           <p className="text-xs font-serif text-[#362b21]/75">
             Run by {table.dmName}
@@ -108,6 +124,28 @@ export const TableCard: React.FC<TableCardProps> = ({
       )}
 
       <div className="relative flex flex-col gap-1.5 mt-auto">
+        {prepBadges.length > 0 && (
+          <ul
+            aria-label="Campaign prep status"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {prepBadges.map((badge) => (
+              <li
+                key={badge.kind}
+                className={`inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[11px] font-medium border ${
+                  badge.kind === 'live'
+                    ? 'bg-emerald-900/10 text-emerald-900 border-emerald-700/30'
+                    : badge.kind === 'next-planned'
+                      ? 'bg-amber-900/10 text-amber-900 border-amber-700/30'
+                      : 'bg-[#8c6b4a]/10 text-[#362b21]/85 border-[#8c6b4a]/30'
+                }`}
+              >
+                <span className="font-bold">{badge.label}</span>
+                <span>{badge.detail}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         {table.roster.length > 0 && (
           <ul
             aria-label="At the table"
@@ -161,27 +199,39 @@ export const TableCard: React.FC<TableCardProps> = ({
         </p>
       </div>
 
-      <div className="relative flex justify-between items-center border-t border-[#8c6b4a]/20 pt-3 gap-2">
+      <div className="relative flex flex-wrap justify-between items-center border-t border-[#8c6b4a]/20 pt-3 gap-2">
         <OverflowMenu
           items={menuItems}
           label={`More actions for ${table.name}`}
         />
-        {onAction && (
-          <Button
-            variant="bronze"
-            onClick={() => onAction(table)}
-            disabled={action.disabled}
-            title={action.hint}
-            icon={
-              action.disabled ? undefined : (
-                <Play size={12} className="fill-current" />
-              )
-            }
-            className="!py-1 !px-3 text-xs ml-auto"
-          >
-            {action.label}
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 ml-auto">
+          {isDm && (
+            <a
+              href={buildCampaignStudioUrl(table.id)}
+              aria-label={`Prepare ${table.name} in Campaign Studio`}
+              className="inline-flex items-center gap-1 rounded-sm border border-[#8c6b4a]/50 px-2.5 py-1 text-xs font-serif font-semibold text-[#362b21] hover:bg-[#8c6b4a]/15 transition-colors"
+            >
+              <BookOpen size={12} aria-hidden="true" />
+              Prepare
+            </a>
+          )}
+          {onAction && !isCoDm && (
+            <Button
+              variant="bronze"
+              onClick={() => onAction(table)}
+              disabled={action.disabled}
+              title={action.hint}
+              icon={
+                action.disabled ? undefined : (
+                  <Play size={12} className="fill-current" />
+                )
+              }
+              className="!py-1 !px-3 text-xs"
+            >
+              {action.label}
+            </Button>
+          )}
+        </div>
       </div>
     </article>
   );

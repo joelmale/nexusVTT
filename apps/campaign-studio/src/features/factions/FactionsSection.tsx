@@ -1,11 +1,13 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import Dices from 'lucide-react/dist/esm/icons/dices';
 import Network from 'lucide-react/dist/esm/icons/network';
 import Shield from 'lucide-react/dist/esm/icons/shield';
+import X from 'lucide-react/dist/esm/icons/x';
 import type { FactionRelationshipType } from '@nexus/character-creator';
 
 import { EmptyState } from '@/features/section-shell/EmptyState';
+import { usePlayerView } from '@/features/player-view';
 import { EntityList } from '@/features/section-shell/EntityList';
 import { EntityLink, EntityChip } from '@/features/section-shell/EntityLink';
 import { FilterBar } from '@/features/section-shell/FilterBar';
@@ -38,11 +40,23 @@ const statusToneMap: Record<string, 'positive' | 'warning' | 'danger' | 'neutral
 };
 
 export function FactionsSection() {
+  const { isPlayerView } = usePlayerView();
   const navigate = useNavigate();
   const { bundle, basePath, store } = useSectionBundle();
   const { factionId } = useParams<{ factionId: string }>();
   const { get } = useSectionQuery();
   const [showGeneratorModal, setShowGeneratorModal] = useState(false);
+  const [showWebModal, setShowWebModal] = useState(false);
+  const [relationError, setRelationError] = useState<string>();
+
+  useEffect(() => {
+    if (!showWebModal) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setShowWebModal(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showWebModal]);
 
   const status = get('status');
   const sort = get('sort');
@@ -88,7 +102,7 @@ export function FactionsSection() {
       {bundle.factions.length > 1 && (
         <button
           className={styles.webButton}
-          onClick={() => navigate(`${basePath}/factions`)}
+          onClick={() => setShowWebModal(true)}
           title="View relationship web"
           type="button"
         >
@@ -182,25 +196,48 @@ export function FactionsSection() {
       targetId: string,
       nextType: FactionRelationshipType,
     ) => {
-      if (!store.editable) return;
+      if (!store.editable || sourceId === targetId) return;
       const source = bundle.factions.find((f) => f.id === sourceId);
-      if (!source) return;
-      let nextAllies = [...source.alliedFactionIds];
-      let nextRivals = [...source.rivalFactionIds];
-      if (nextType === 'ally') {
-        if (!nextAllies.includes(targetId)) nextAllies.push(targetId);
-        nextRivals = nextRivals.filter((id) => id !== targetId);
-      } else if (nextType === 'rival') {
-        if (!nextRivals.includes(targetId)) nextRivals.push(targetId);
-        nextAllies = nextAllies.filter((id) => id !== targetId);
-      } else {
-        nextAllies = nextAllies.filter((id) => id !== targetId);
-        nextRivals = nextRivals.filter((id) => id !== targetId);
+      const target = bundle.factions.find((f) => f.id === targetId);
+      if (!source || !target) return;
+      setRelationError(undefined);
+
+      const updateList = (
+        f: typeof source,
+        otherId: string,
+      ): { alliedFactionIds: string[]; rivalFactionIds: string[] } => {
+        let alliedFactionIds = f.alliedFactionIds.filter((id) => id !== otherId);
+        let rivalFactionIds = f.rivalFactionIds.filter((id) => id !== otherId);
+        if (nextType === 'ally') {
+          alliedFactionIds = [...alliedFactionIds, otherId];
+        } else if (nextType === 'rival') {
+          rivalFactionIds = [...rivalFactionIds, otherId];
+        }
+        return { alliedFactionIds, rivalFactionIds };
+      };
+
+      const sourceResult = await store.updateItem(
+        'faction',
+        sourceId,
+        updateList(source, targetId),
+      );
+      if (!sourceResult.ok) {
+        setRelationError(
+          sourceResult.error || 'Failed to update faction relationship.',
+        );
+        return;
       }
-      await store.updateItem('faction', sourceId, {
-        alliedFactionIds: nextAllies,
-        rivalFactionIds: nextRivals,
-      });
+
+      const targetResult = await store.updateItem(
+        'faction',
+        targetId,
+        updateList(target, sourceId),
+      );
+      if (!targetResult.ok) {
+        setRelationError(
+          targetResult.error || 'Failed to update opposing faction relationship.',
+        );
+      }
     },
     [bundle.factions, store],
   );
@@ -403,6 +440,11 @@ export function FactionsSection() {
       }}
     >
       <div className={styles.detail}>
+        {relationError ? (
+          <p className={styles.relationError} role="alert">
+            {relationError}
+          </p>
+        ) : null}
         {selectedFaction.publicFace && (
           <section>
             <h3 className={styles.heading}>Public Face</h3>
@@ -410,7 +452,7 @@ export function FactionsSection() {
           </section>
         )}
 
-        {selectedFaction.hiddenAgenda && (
+        {!isPlayerView && selectedFaction.hiddenAgenda && (
           <section>
             <h3 className={styles.heading}>Hidden Agenda</h3>
             <div style={{ display: 'flex', gap: 'var(--studio-gap-xs)', alignItems: 'center' }}>
@@ -459,7 +501,9 @@ export function FactionsSection() {
                     navigate(`${basePath}/factions/${encodeURIComponent(id)}`);
                   }}
                   onChangeRelationship={
-                    store.editable ? handleChangeRelationship : undefined
+                    store.editable && !isPlayerView
+                      ? handleChangeRelationship
+                      : undefined
                   }
                 />
               </div>
@@ -537,47 +581,93 @@ export function FactionsSection() {
   );
 
   return (
-    <SectionLayout
-      actions={actions}
-      count={model.totalCount}
-      detail={detail}
-      empty={
-        bundle.factions.length === 0 ? (
-          <EmptyState
-            action={footerActions}
-            description={
-              store.editable
-                ? 'Add the first faction or procedurally generate an interconnected faction web to start tracking campaign allegiances and rivals.'
-                : 'Factions you add will appear here, grouped by status.'
-            }
-            title="No factions yet."
+    <>
+      <SectionLayout
+        actions={actions}
+        count={model.totalCount}
+        detail={detail}
+        empty={
+          bundle.factions.length === 0 ? (
+            <EmptyState
+              action={footerActions}
+              description={
+                store.editable
+                  ? 'Add the first faction or procedurally generate an interconnected faction web to start tracking campaign allegiances and rivals.'
+                  : 'Factions you add will appear here, grouped by status.'
+              }
+              title="No factions yet."
+            />
+          ) : undefined
+        }
+        filters={
+          <FilterBar
+            facets={[
+              {
+                allLabel: 'All statuses',
+                key: 'status',
+                label: 'Status',
+                options: model.statusOptions,
+              },
+            ]}
+            plural="factions"
+            resultCount={model.visibleCount}
+            searchLabel="Search factions"
+            singular="faction"
+            sortOptions={model.sortOptions}
           />
-        ) : undefined
-      }
-      filters={
-        <FilterBar
-          facets={[
-            {
-              allLabel: 'All statuses',
-              key: 'status',
-              label: 'Status',
-              options: model.statusOptions,
-            },
-          ]}
-          plural="factions"
-          resultCount={model.visibleCount}
-          searchLabel="Search factions"
-          singular="faction"
-          sortOptions={model.sortOptions}
-        />
-      }
-      list={list}
-      notFound={Boolean(factionId) && !selectedFaction}
-      selectedId={factionId}
-      listFooter={footerActions}
-      sectionPath="factions"
-      summary={summary}
-      title="Factions"
-    />
+        }
+        list={list}
+        notFound={Boolean(factionId) && !selectedFaction}
+        selectedId={factionId}
+        listFooter={footerActions}
+        sectionPath="factions"
+        summary={summary}
+        title="Factions"
+      />
+      {showWebModal && (
+        <div
+          aria-label="Faction Relationship Web"
+          aria-modal="true"
+          className={styles.webBackdrop}
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowWebModal(false);
+          }}
+          role="dialog"
+        >
+          <div className={styles.webDialog}>
+            <div className={styles.webDialogHeader}>
+              <h2>Faction Relationship Web</h2>
+              <button
+                aria-label="Close relationship web"
+                className={styles.webDialogClose}
+                onClick={() => setShowWebModal(false)}
+                type="button"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {relationError ? (
+              <p className={styles.relationError} role="alert">
+                {relationError}
+              </p>
+            ) : null}
+            <FactionRelationshipMap
+              factions={generatedFactions}
+              selectedFactionId={selectedFaction?.id}
+              title="Faction Relationships"
+              onSelectFaction={(id) => {
+                setShowWebModal(false);
+                navigate(`${basePath}/factions/${encodeURIComponent(id)}`);
+              }}
+              onChangeRelationship={
+                store.editable && !isPlayerView
+                  ? handleChangeRelationship
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 }

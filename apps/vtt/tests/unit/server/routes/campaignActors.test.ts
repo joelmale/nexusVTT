@@ -13,6 +13,10 @@ interface AppContext {
   db: {
     getCampaignById: ReturnType<typeof vi.fn>;
     isUserAuthorizedForCampaign: ReturnType<typeof vi.fn>;
+    campaigns: {
+      getCampaignAccess: ReturnType<typeof vi.fn>;
+      listCampaignMembers: ReturnType<typeof vi.fn>;
+    };
     campaignActors: {
       getActorsByCampaign: ReturnType<typeof vi.fn>;
       getActorById: ReturnType<typeof vi.fn>;
@@ -29,6 +33,8 @@ async function startApp(
     authenticated?: boolean;
     dmId?: string;
     authorized?: boolean;
+    role?: 'owner' | 'co-dm' | null;
+    members?: Array<{ userId: string }>;
   } = {},
 ): Promise<AppContext> {
   const broadcastToRoom = vi.fn();
@@ -58,6 +64,14 @@ async function startApp(
     isUserAuthorizedForCampaign: vi
       .fn()
       .mockResolvedValue(options.authorized ?? false),
+    campaigns: {
+      getCampaignAccess: vi.fn().mockResolvedValue(
+        options.role !== undefined ? { role: options.role } : null,
+      ),
+      listCampaignMembers: vi
+        .fn()
+        .mockResolvedValue(options.members ?? []),
+    },
     campaignActors: {
       getActorsByCampaign: vi.fn(),
       getActorById: vi.fn(),
@@ -145,13 +159,29 @@ describe('campaignActors routes', () => {
     ctx.db.encounterRuns.getRunById.mockResolvedValue({ campaignId: 'other' });
     expect((await fetch(path)).status).toBe(404);
   });
-  it('keeps prepared encounter details private from other campaign members', async () => {
+  it('keeps prepared encounter details private from players while allowing co-DMs', async () => {
     ctx = await startApp({ dmId: 'other-dm', authorized: true });
     const response = await fetch(
       `${ctx.baseUrl}/api/campaigns/${validCampaignId}/encounters/run`,
     );
     expect(response.status).toBe(403);
     expect(ctx.db.encounterRuns.getRunById).not.toHaveBeenCalled();
+    await new Promise<void>((resolve) => ctx!.server.close(() => resolve()));
+
+    ctx = await startApp({ dmId: 'other-dm', role: 'co-dm' });
+    ctx.db.encounterRuns.getRunById.mockResolvedValue({
+      id: 'run',
+      campaignId: validCampaignId,
+      participants: [{ actorId: validActorId }],
+    });
+    ctx.db.campaignActors.getActorsByCampaign.mockResolvedValue([
+      { id: validActorId },
+    ]);
+    const coDmRes = await fetch(
+      `${ctx.baseUrl}/api/campaigns/${validCampaignId}/encounters/run`,
+    );
+    expect(coDmRes.status).toBe(200);
+    expect((await coDmRes.json()).actors).toEqual([{ id: validActorId }]);
   });
 
   it('rejects campaign access without persisted membership', async () => {
@@ -473,6 +503,66 @@ describe('campaignActors routes', () => {
           data: expect.objectContaining({
             name: 'handout/revealed',
             url: '/users/u1/harbor.webp',
+          }),
+        }),
+      );
+    });
+
+    it('resolves handout urls across campaign members and broadcasts publicText', async () => {
+      ctx = await startApp({
+        members: [{ userId: 'test-user-1' }, { userId: 'co-dm-2' }],
+      });
+      ctx.resolveHandoutUrl.mockResolvedValueOnce('/users/co-dm-2/harbor.webp');
+      ctx.db.domainCommands.execute.mockResolvedValueOnce({
+        receipt: {
+          commandId: validCommandId,
+          principalId: 'test-user-1',
+          campaignId: validCampaignId,
+          payloadHash: 'hash-handout',
+          committedAt: new Date().toISOString(),
+          result: { success: true },
+        },
+        duplicate: false,
+      });
+
+      const response = await fetch(
+        `${ctx.baseUrl}/api/campaigns/${validCampaignId}/commands`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-room-id': 'ROOM42',
+          },
+          body: JSON.stringify({
+            commandId: validCommandId,
+            protocolVersion: '1.0',
+            campaignId: validCampaignId,
+            issuerUserId: 'test-user-1',
+            timestamp: new Date().toISOString(),
+            expectedActorVersions: {},
+            payload: {
+              type: 'RevealHandout',
+              assetRef: { target: 'asset', assetId: 'harbor-map' },
+              stepId: validActorId,
+              title: 'Harbor Map',
+            },
+          }),
+        },
+      );
+
+      expect(response.status).toBe(200);
+      expect(ctx.resolveHandoutUrl).toHaveBeenCalledWith(
+        'test-user-1',
+        'harbor-map',
+        ['co-dm-2'],
+      );
+      expect(ctx.broadcastToRoom).toHaveBeenCalledWith(
+        'ROOM42',
+        expect.objectContaining({
+          data: expect.objectContaining({
+            name: 'handout/revealed',
+            url: '/users/co-dm-2/harbor.webp',
+            publicText: 'Map',
           }),
         }),
       );

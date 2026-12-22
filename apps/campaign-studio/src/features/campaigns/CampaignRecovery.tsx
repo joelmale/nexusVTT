@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { signedStudioBackupSchema } from '@nexus/game-contracts';
 import { z } from 'zod';
 
@@ -43,9 +44,10 @@ export function CampaignRecovery({
     const response = await fetch(
       base + path,
       body === undefined
-        ? { cache: 'no-store' }
+        ? { cache: 'no-store', credentials: 'include' }
         : {
             method: 'POST',
+            credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(body),
           },
@@ -173,7 +175,7 @@ export function CampaignRecovery({
                   const profile = await ensureSession();
                   const listing = await fetch(
                     '/api/user/' + encodeURIComponent(profile.id) + '/assets',
-                    { cache: 'no-store' },
+                    { cache: 'no-store', credentials: 'include' },
                   );
                   if (!listing.ok)
                     throw new Error(
@@ -222,11 +224,9 @@ export function CampaignRecovery({
           </div>
         )}
         {copy && (
-          <a
-            href={import.meta.env.BASE_URL + 'campaigns/' + copy + '/overview'}
-          >
+          <Link to={'/campaigns/' + encodeURIComponent(copy) + '/overview'}>
             Open restored campaign
-          </a>
+          </Link>
         )}
         <button type="button" onClick={() => void run(list)}>
           View archive

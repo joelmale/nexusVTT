@@ -16,7 +16,8 @@ export type EntityKind =
   | 'note'
   | 'item'
   | 'scene'
-  | 'secret';
+  | 'secret'
+  | 'party-member';
 
 export interface EntityRef {
   id: string;
@@ -151,6 +152,14 @@ function buildIndex(bundle: CampaignFixtureBundle): EntityIndex {
       label: monster.name,
       href:
         '/encounters?tab=bestiary#creature-' + encodeURIComponent(monster.id),
+    });
+  }
+  for (const pc of bundle.campaign.playerCharacters ?? []) {
+    add({
+      id: pc.id,
+      kind: 'party-member',
+      label: pc.name,
+      href: '/overview?party=' + encodeURIComponent(pc.id),
     });
   }
 

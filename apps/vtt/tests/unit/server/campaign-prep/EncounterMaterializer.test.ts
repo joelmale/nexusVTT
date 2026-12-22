@@ -73,6 +73,7 @@ function setup(
     composition?: unknown[];
     kind?: string;
     extraFields?: Record<string, unknown>;
+    campaignEdition?: string;
   } = {},
 ) {
   const library = new Map<string, LibraryRecord>();
@@ -139,8 +140,17 @@ function setup(
       ),
     })),
   };
+  const campaigns = options.campaignEdition
+    ? {
+        getCampaignById: vi.fn(async () => ({
+          id: CAMPAIGN,
+          edition: options.campaignEdition,
+        })),
+      }
+    : undefined;
   const materializer = new EncounterMaterializer({
     campaignPrep: campaignPrep as never,
+    campaigns: campaigns as never,
     libraryObjects: libraryObjects as never,
   });
   const run = (monsters: unknown = [GOBLIN, ASH_HOUND]) =>
@@ -478,7 +488,7 @@ describe('EncounterMaterializer', () => {
     await expect(run()).rejects.toThrow('database failure');
   });
 
-  it('rejects other kinds, empty encounters, and objects owned elsewhere', async () => {
+  it('rejects other kinds, empty encounters, and objects from another campaign while allowing co-DM reuse in the same campaign', async () => {
     await expect(setup({ kind: 'npc' }).run()).rejects.toMatchObject({
       code: 'not-an-encounter',
     });
@@ -488,7 +498,25 @@ describe('EncounterMaterializer', () => {
     const { run, library } = setup();
     await run();
     library.get(ENCOUNTER)!.ownerId = '99999999-9999-4999-8999-999999999999';
+    await expect(run()).resolves.toMatchObject({
+      encounterRef: { kind: 'encounter', id: ENCOUNTER },
+    });
+    library.get(ENCOUNTER)!.campaignId = '99999999-9999-4999-8999-999999999999';
     await expect(run()).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('uses the campaign edition when the encounter omits edition (CS-INT-08)', async () => {
+    const setup2024 = setup({ campaignEdition: '2024' });
+    await setup2024.run();
+    expect(setup2024.revisions.get(ENCOUNTER)![0].data.ruleset.edition).toBe(
+      '2024',
+    );
+
+    const setup2014 = setup({ campaignEdition: '2014' });
+    await setup2014.run();
+    expect(setup2014.revisions.get(ENCOUNTER)![0].data.ruleset.edition).toBe(
+      '2014',
+    );
   });
 });
 

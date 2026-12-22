@@ -1,10 +1,15 @@
 import { screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { Route, Routes } from 'react-router-dom';
+import { describe, expect, it, vi } from 'vitest';
 
 import { getFixtureBundle } from '@/demo/fixture-registry';
-import { renderSection } from '@/features/section-shell/testUtils';
+import {
+  renderInSection,
+  renderSection,
+} from '@/features/section-shell/testUtils';
 
 import { buildSessionsModel } from './sessionsModels';
+import { SessionsSection } from './SessionsSection';
 
 const SLUGS = [
   'ashes-of-veyra',
@@ -12,6 +17,7 @@ const SLUGS = [
   'lanterns-of-mourningfen',
   'stars-below-kharad',
   'tides-of-betrayal',
+  'silent-night-deadly-audit',
 ];
 
 function bundleOf(slug: string) {
@@ -91,38 +97,84 @@ describe('SessionsSection', () => {
     expect(within(nav).getAllByRole('link')).toHaveLength(expected);
   });
 
-  it('shows an empty state for a real campaign', () => {
+  it('shows an empty state for a real campaign and gates planning on store.editable (CSA-23)', () => {
     renderSection('/campaigns/campaign-blank/sessions');
     expect(screen.getByText('No sessions yet.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Plan a session' })).toBeNull();
+
+    renderInSection(
+      <Routes>
+        <Route path="/campaigns/:campaignId/sessions" element={<SessionsSection />} />
+      </Routes>,
+      {
+        path: '/campaigns/campaign-blank/sessions',
+        store: {
+          bundle: { ...bundleOf('ashes-of-veyra'), sessions: [] },
+          editable: true,
+        },
+      },
+    );
     expect(screen.getByRole('button', { name: 'Plan a session' })).toBeTruthy();
   });
 
-  it('opens SessionPlannerModal when clicking Plan a session header button', async () => {
+  it('opens SessionPlannerModal when clicking Plan a session header button in editable store', async () => {
     if (!HTMLDialogElement.prototype.showModal) {
       HTMLDialogElement.prototype.showModal = function () {
         this.open = true;
       };
     }
-    const { user } = renderSection('/demo/ashes-of-veyra/sessions');
+    const { user } = renderInSection(
+      <Routes>
+        <Route path="/campaigns/:campaignId/sessions" element={<SessionsSection />} />
+      </Routes>,
+      {
+        path: '/campaigns/campaign-blank/sessions',
+        store: { bundle: bundleOf('ashes-of-veyra'), editable: true },
+      },
+    );
     const planBtn = screen.getByTestId('plan-session-header-btn');
     await user.click(planBtn);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/Plan a Session/)).toBeInTheDocument();
   });
 
-  it('opens SessionPlannerModal pre-filled when clicking Edit plan', async () => {
+  it('opens SessionPlannerModal pre-filled when clicking Edit plan in editable store and surfaces status update error', async () => {
     if (!HTMLDialogElement.prototype.showModal) {
       HTMLDialogElement.prototype.showModal = function () {
         this.open = true;
       };
     }
     const bundle = bundleOf('ashes-of-veyra');
-    const sessionWithPlan = bundle.sessions.find((s) => s.plan);
-    const { user } = renderSection(`/demo/ashes-of-veyra/sessions/${sessionWithPlan?.id}`);
-    const editBtn = screen.getByTestId(`edit-plan-btn-${sessionWithPlan?.id}`);
+    const sessionWithPlan = bundle.sessions.find((s) => s.plan)!;
+    const updateItem = vi
+      .fn()
+      .mockResolvedValue({ ok: false, error: 'Status save failed.' });
+    const { user } = renderInSection(
+      <Routes>
+        <Route
+          path="/campaigns/:campaignId/sessions/:sessionId"
+          element={<SessionsSection />}
+        />
+      </Routes>,
+      {
+        path: `/campaigns/campaign-blank/sessions/${sessionWithPlan.id}`,
+        store: { bundle, editable: true, updateItem },
+      },
+    );
+    await user.selectOptions(
+      screen.getByTestId(`status-select-${sessionWithPlan.id}`),
+      'complete',
+    );
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Status save failed.',
+    );
+
+    const editBtn = screen.getByTestId(`edit-plan-btn-${sessionWithPlan.id}`);
     await user.click(editBtn);
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.getByText(new RegExp(`Plan Session #${sessionWithPlan?.number}`))).toBeInTheDocument();
+    expect(
+      screen.getByText(new RegExp(`Plan Session #${sessionWithPlan.number}`)),
+    ).toBeInTheDocument();
   });
 
   it('opens RunSheetExportModal when clicking Export / Print button', async () => {

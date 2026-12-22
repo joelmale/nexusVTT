@@ -6,6 +6,7 @@ import Moon from 'lucide-react/dist/esm/icons/moon';
 import Network from 'lucide-react/dist/esm/icons/network';
 import Search from 'lucide-react/dist/esm/icons/search';
 import Settings from 'lucide-react/dist/esm/icons/settings';
+import { type RefObject } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 
 import { getVisibleCampaignCatalog } from '@/demo/campaign-catalog';
@@ -25,8 +26,8 @@ interface StudioTopBarProps {
   onRestoreNavigation?: () => void;
   /** Opens the campaign navigation drawer (shown at tablet-portrait widths). */
   onOpenNavigation?: () => void;
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
   onRelationshipWeb?: () => void;
-  onProfile?: () => void;
 }
 
 export function StudioTopBar({
@@ -37,8 +38,8 @@ export function StudioTopBar({
   onTheme,
   onRestoreNavigation,
   onOpenNavigation,
+  menuButtonRef,
   onRelationshipWeb,
-  onProfile,
 }: StudioTopBarProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -57,18 +58,14 @@ export function StudioTopBar({
   const resolvedContextLabel =
     contextLabel ??
     (isDemoCampaign ? activeExample?.campaign.name : activeCampaign?.name);
+  const vttHomeHref =
+    activeCampaign && !isDemoCampaign
+      ? `/campaign-home?campaignId=${encodeURIComponent(activeCampaign.id)}`
+      : '/campaign-home';
 
   function restoreCampaignRail() {
     onRestoreNavigation?.();
     navigate(overviewPath);
-  }
-
-  function handleProfileClick() {
-    if (onProfile) {
-      onProfile();
-    } else {
-      window.location.assign('/');
-    }
   }
 
   return (
@@ -79,6 +76,7 @@ export function StudioTopBar({
             aria-label="Open campaign navigation"
             className={styles.menuButton}
             onClick={onOpenNavigation}
+            ref={menuButtonRef}
             type="button"
           >
             <Menu size={18} />
@@ -171,15 +169,13 @@ export function StudioTopBar({
             <Settings size={16} />
           </button>
         ) : null}
-        <button
-          aria-label="Return to Nexus VTT"
-          className={styles.avatar}
-          onClick={handleProfileClick}
-          title="Return to Nexus VTT"
-          type="button"
+        <a
+          className={styles.vttReturnLink}
+          href={vttHomeHref}
+          title="Back to Nexus VTT Home"
         >
-          NV
-        </button>
+          VTT Home
+        </a>
       </div>
     </header>
   );

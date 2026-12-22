@@ -11,6 +11,7 @@ export interface RevealedHandout {
   title: string;
   /** Origin-relative image or plain-text path resolved by the server. */
   url?: string;
+  /** Server-validated player-facing text included for immediate display. */
   publicText?: string;
   revealedAt: number;
 }
@@ -63,9 +64,15 @@ export function recordRevealedHandout(data: unknown): void {
       : undefined;
   const publicText =
     typeof data.publicText === 'string' && data.publicText.trim()
-      ? data.publicText.slice(0, 200_000)
+      ? data.publicText.trim().slice(0, 200_000)
       : undefined;
   useHandoutFeedStore
     .getState()
-    .addHandout({ id, title, url, publicText, revealedAt: Date.now() });
+    .addHandout({
+      id,
+      title,
+      url,
+      ...(publicText ? { publicText } : {}),
+      revealedAt: Date.now(),
+    });
 }

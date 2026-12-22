@@ -26,11 +26,11 @@ describe('permissions', () => {
   it('matches the ADR role table', () => {
     expect(permissionsFor(['platform_admin'])).toEqual([
       'codex:read', 'codex:write', 'codex:delete', 'codex:maintain', 'codex:operate', 'codex:settings', 'audit:read', 'admins:manage',
-      'ops:read', 'assets:read', 'assets:write', 'assets:delete', 'rules:read', 'rules:write', 'rules:publish',
+      'users:read', 'users:manage', 'ops:read', 'assets:read', 'assets:write', 'assets:delete', 'rules:read', 'rules:write', 'rules:publish',
     ]);
     expect(permissionsFor(['content_editor'])).toEqual(['codex:read', 'codex:write', 'assets:read', 'assets:write', 'rules:read', 'rules:write']);
-    expect(permissionsFor(['operator'])).toEqual(['codex:read', 'codex:operate', 'audit:read', 'ops:read', 'assets:read']);
-    expect(permissionsFor(['auditor'])).toEqual(['codex:read', 'audit:read', 'ops:read', 'assets:read', 'rules:read']);
+    expect(permissionsFor(['operator'])).toEqual(['codex:read', 'codex:operate', 'audit:read', 'users:read', 'ops:read', 'assets:read']);
+    expect(permissionsFor(['auditor'])).toEqual(['codex:read', 'audit:read', 'users:read', 'ops:read', 'assets:read', 'rules:read']);
     expect(permissionsFor([])).toEqual([]);
     expect(ROLE_PERMISSIONS.operator).not.toContain('codex:maintain');
   });

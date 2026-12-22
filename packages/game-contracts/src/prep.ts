@@ -29,7 +29,6 @@ export type CampaignVisibility = z.infer<typeof campaignVisibilitySchema>;
 export const campaignObjectStatusSchema = z.enum([
   'draft',
   'ready',
-  'active',
   'archived',
   'retired',
 ]);
@@ -59,7 +58,7 @@ export type EncounterFaction = z.infer<typeof encounterFactionSchema>;
 
 export const encounterCompositionEntrySchema = z
   .object({
-    name: z.string().trim().min(1).optional(),
+    name: z.string().optional(),
     count: z.number().int().positive().default(1),
     monsterKey: z.string().trim().min(1).optional(),
     cr: z.string().trim().min(1).optional(),
@@ -86,7 +85,16 @@ export const encounterTemplateDataSchema = z
     name: z.string().optional(),
     kind: z.string().optional(),
     difficulty: z
-      .enum(['low', 'moderate', 'high', 'trivial', 'deadly'])
+      .enum([
+        'low',
+        'moderate',
+        'high',
+        'trivial',
+        'easy',
+        'medium',
+        'hard',
+        'deadly',
+      ])
       .optional(),
     edition: encounterEditionSchema.optional(),
     hpPolicy: encounterHpPolicySchema.optional(),
@@ -249,6 +257,9 @@ export const mapPinSchema = z.object({
   visibility: campaignVisibilitySchema.default('players'),
   layerIds: z.array(z.string().min(1)).default([]),
   linkedObjectRefs: z.array(campaignObjectRefSchema).default([]),
+  notes: z.string().optional(),
+  locationId: z.string().optional(),
+  order: z.number().int().optional(),
 });
 export type MapPin = z.infer<typeof mapPinSchema>;
 
@@ -258,7 +269,15 @@ export const campaignMapDimensionsSchema = z.object({
 });
 export type CampaignMapDimensions = z.infer<typeof campaignMapDimensionsSchema>;
 
+export const mapSettingsSchema = z.object({
+  grid: sceneTemplateSchema.shape.grid.partial({ enabled: true, offsetX: true, offsetY: true }).optional(),
+  lighting: sceneTemplateSchema.shape.lighting.partial({ enabled: true, globalIllumination: true }).optional(),
+  fogPreset: z.enum(['clear', 'unexplored', 'full', 'custom']).optional(),
+});
+export type MapSettings = z.infer<typeof mapSettingsSchema>;
+
 export const campaignMapSchema = z.object({
+  ...mapSettingsSchema.shape,
   id: z.string().uuid(),
   campaignId: z.string().uuid(),
   schemaVersion: z.number().int().positive(),
@@ -347,6 +366,7 @@ export const sessionPlanAuthoringStepSchema = z.object({
     'handout',
     'choice',
     'closing',
+    'reminder',
   ]),
   track: sessionPlanStepTrackSchema,
   title: z.string().trim().min(1),

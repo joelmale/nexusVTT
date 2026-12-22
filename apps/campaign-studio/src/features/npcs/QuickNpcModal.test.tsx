@@ -233,4 +233,21 @@ describe('QuickNpcModal', () => {
 
     expect(await screen.findByText('Name is required.')).toBeVisible();
   });
+
+  it('persists non-numeric alignment string and personality traits (CSA-43)', async () => {
+    const user = userEvent.setup();
+    const { addItemMock } = renderModal();
+
+    const saveButton = screen.getByRole('button', { name: 'Add to Campaign' });
+    await user.click(saveButton);
+
+    await waitFor(() => {
+      expect(addItemMock).toHaveBeenCalledTimes(1);
+    });
+    const saved = addItemMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(typeof saved.alignment).toBe('string');
+    expect(String(saved.alignment)).not.toMatch(/^\d+$/);
+    expect(Array.isArray(saved.tags)).toBe(true);
+    expect((saved.tags as string[]).length).toBeGreaterThanOrEqual(2);
+  });
 });

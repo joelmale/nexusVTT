@@ -63,6 +63,86 @@ const ROUTES: RouteCase[] = [
   { name: 'GET /database/tables/:table/schema', allowed: ['platform_admin', 'operator', 'auditor'], mutation: false, successStatus: 200, send: (h, s) => h.request('/control-api/v1/database/tables/users/schema', { session: s }) },
   { name: 'GET /database/tables/:table/rows', allowed: ['platform_admin', 'operator', 'auditor'], mutation: false, successStatus: 200, send: (h, s) => h.request('/control-api/v1/database/tables/users/rows', { session: s }) },
 
+  // User Management
+  { name: 'GET /users', allowed: ['platform_admin', 'operator', 'auditor'], mutation: false, successStatus: 200, send: (h, s) => h.request('/control-api/v1/users', { session: s }) },
+  {
+    name: 'GET /users/:userId',
+    allowed: ['platform_admin', 'operator', 'auditor'],
+    mutation: false,
+    successStatus: 200,
+    send: (h, s) => {
+      const target = h.store.addUser({ email: `read-${Math.random()}@example.com` });
+      return h.request(`/control-api/v1/users/${target.id}`, { session: s });
+    },
+  },
+  {
+    name: 'POST /users',
+    allowed: ['platform_admin'],
+    mutation: true,
+    successStatus: 201,
+    send: (h, s) =>
+      h.request('/control-api/v1/users', {
+        method: 'POST',
+        session: s,
+        ...json({ email: `new-${Math.random()}@example.com`, name: 'New Local' }),
+      }),
+  },
+  {
+    name: 'PATCH /users/:userId',
+    allowed: ['platform_admin'],
+    mutation: true,
+    successStatus: 200,
+    send: (h, s) => {
+      const target = h.store.addUser({ email: `patch-${Math.random()}@example.com` });
+      return h.request(`/control-api/v1/users/${target.id}`, {
+        method: 'PATCH',
+        session: s,
+        ...json({ displayName: 'Updated Name' }),
+      });
+    },
+  },
+  {
+    name: 'POST /users/:userId/revoke-sessions',
+    allowed: ['platform_admin'],
+    mutation: true,
+    successStatus: 200,
+    send: (h, s) => {
+      const target = h.store.addUser({ email: `revoke-${Math.random()}@example.com` });
+      return h.request(`/control-api/v1/users/${target.id}/revoke-sessions`, {
+        method: 'POST',
+        session: s,
+      });
+    },
+  },
+  {
+    name: 'POST /users/:userId/reset-password',
+    allowed: ['platform_admin'],
+    mutation: true,
+    successStatus: 200,
+    send: (h, s) => {
+      const target = h.store.addUser({ email: `reset-${Math.random()}@example.com`, provider: 'local' });
+      return h.request(`/control-api/v1/users/${target.id}/reset-password`, {
+        method: 'POST',
+        session: s,
+        ...json({}),
+      });
+    },
+  },
+  {
+    name: 'DELETE /users/:userId',
+    allowed: ['platform_admin'],
+    mutation: true,
+    successStatus: 200,
+    send: (h, s) => {
+      const target = h.store.addUser({ email: `del-${Math.random()}@example.com` });
+      return h.request(`/control-api/v1/users/${target.id}`, {
+        method: 'DELETE',
+        session: s,
+        ...json({ confirmEmail: target.email }),
+      });
+    },
+  },
+
   // Assets
   { name: 'assets list', allowed: ROLES, mutation: false, successStatus: 200, send: (h, s) => h.request('/control-api/v1/assets/assets?limit=10', { session: s }) },
   { name: 'assets integrity', allowed: ROLES, mutation: false, successStatus: 200, send: (h, s) => h.request('/control-api/v1/assets/integrity', { session: s }) },

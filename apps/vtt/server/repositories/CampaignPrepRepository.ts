@@ -14,6 +14,12 @@ import {
 } from '../campaign-prep/studioBackup.js';
 import type { PoolClient } from 'pg';
 import { isDeepStrictEqual } from 'node:util';
+import type {
+  ActiveRunSummary,
+  EditedSessionSummary,
+  PlannedSessionSummary,
+  TablePrepSummary,
+} from '../../shared/dashboard.js';
 
 import {
   BaseRepository,
@@ -413,47 +419,97 @@ export class CampaignPrepRepository extends BaseRepository {
   }
 
   /**
-   * Dashboard readiness: live (non-archived) npc/encounter counts and the
-   * newest `session` object title, per campaign. Read-only.
+   * Dashboard readiness: live (non-archived) npc/encounter counts, next planned
+   * session, recently edited session, latest published plan revision, and
+   * active runs per campaign. Read-only.
    */
   async getPrepSummaries(
     campaignIds: string[],
     client?: PoolClient,
-  ): Promise<
-    Map<string, { npcs: number; encounters: number; nextSession?: string }>
-  > {
-    const summaries = new Map<
-      string,
-      { npcs: number; encounters: number; nextSession?: string }
-    >();
+  ): Promise<Map<string, TablePrepSummary>> {
+    const summaries = new Map<string, TablePrepSummary>();
     if (campaignIds.length === 0) return summaries;
     const executor = this.getExecutor(client);
 
-    const counts = await executor.query<{
-      campaignId: string;
-      kind: string;
-      count: number;
-    }>(
-      `SELECT "campaignId", kind, COUNT(*)::int AS count
-       FROM campaign_objects
-       WHERE "campaignId" = ANY($1::uuid[])
-         AND kind IN ('npc', 'encounter') AND status <> 'archived'
-       GROUP BY "campaignId", kind`,
-      [campaignIds],
-    );
-    const sessions = await executor.query<{
-      campaignId: string;
-      title: string;
-    }>(
-      `SELECT DISTINCT ON ("campaignId") "campaignId", title
-       FROM campaign_objects
-       WHERE "campaignId" = ANY($1::uuid[])
-         AND kind = 'session' AND status <> 'archived'
-       ORDER BY "campaignId", "updatedAt" DESC`,
-      [campaignIds],
-    );
+    const [counts, sessions, publishedRevs, activeRunRows] = await Promise.all([
+      executor.query<{
+        campaignId: string;
+        kind: string;
+        count: number;
+      }>(
+        `SELECT "campaignId", kind, COUNT(*)::int AS count
+         FROM campaign_objects
+         WHERE "campaignId" = ANY($1::uuid[])
+           AND kind IN ('npc', 'encounter') AND status <> 'archived'
+         GROUP BY "campaignId", kind`,
+        [campaignIds],
+      ),
+      executor.query<{
+        campaignId: string;
+        id: string;
+        title: string;
+        updatedAt: Date;
+        fields: unknown;
+      }>(
+        `SELECT o."campaignId", o.id, o.title, o."updatedAt",
+                r.data -> 'content' -> 'value' -> 'nexusStudio' -> 'fields' AS fields
+         FROM campaign_objects o
+         LEFT JOIN campaign_object_revisions r
+           ON r."objectId" = o.id AND r.revision = o."currentRevision"
+         WHERE o."campaignId" = ANY($1::uuid[])
+           AND o.kind = 'session' AND o.status <> 'archived'
+         ORDER BY o."campaignId", o."updatedAt" DESC`,
+        [campaignIds],
+      ),
+      executor.query<{
+        campaignId: string;
+        latestPublishedRevision: number | null;
+      }>(
+        `SELECT o."campaignId",
+                MAX(
+                  COALESCE(
+                    r.revision,
+                    CASE WHEN o.status = 'ready' THEN o."currentRevision" ELSE NULL END
+                  )
+                )::int AS "latestPublishedRevision"
+         FROM campaign_objects o
+         LEFT JOIN campaign_object_revisions r
+           ON r."objectId" = o.id
+          AND (r.data ->> 'status') = 'ready'
+         WHERE o."campaignId" = ANY($1::uuid[])
+           AND o.kind = 'session-plan'
+           AND o.status <> 'archived'
+         GROUP BY o."campaignId"`,
+        [campaignIds],
+      ),
+      executor.query<{
+        campaignId: string;
+        activationId: string;
+        planId: string;
+        planTitle: string | null;
+        pinnedRevision: number;
+        roomCode: string;
+        currentBeat: number;
+        status: 'active' | 'completed' | 'abandoned';
+      }>(
+        `SELECT a."campaignId",
+                a.id AS "activationId",
+                a."sessionPlanId" AS "planId",
+                o.title AS "planTitle",
+                a."planRevision" AS "pinnedRevision",
+                a."sessionId" AS "roomCode",
+                a."currentStepIndex" AS "currentBeat",
+                a.status
+         FROM session_plan_activations a
+         LEFT JOIN campaign_objects o ON o.id = a."sessionPlanId"
+         WHERE a."campaignId" = ANY($1::uuid[])
+           AND a.status = 'active'
+         ORDER BY a."createdAt" DESC`,
+        [campaignIds],
+      ),
+    ]);
 
-    const entry = (id: string) => {
+    const entry = (id: string): TablePrepSummary => {
       let value = summaries.get(id);
       if (!value) {
         value = { npcs: 0, encounters: 0 };
@@ -466,9 +522,111 @@ export class CampaignPrepRepository extends BaseRepository {
       if (row.kind === 'npc') value.npcs = row.count;
       else value.encounters = row.count;
     }
+
+    const sessionsByCampaign = new Map<
+      string,
+      Array<{
+        id: string;
+        title: string;
+        updatedAt: Date;
+        number: number;
+        status: string;
+        plannedDate?: string;
+      }>
+    >();
     for (const row of sessions.rows) {
-      entry(row.campaignId).nextSession = row.title;
+      const f =
+        row.fields && typeof row.fields === 'object'
+          ? (row.fields as Record<string, unknown>)
+          : undefined;
+      const number =
+        typeof f?.number === 'number' && Number.isFinite(f.number)
+          ? f.number
+          : 1;
+      const status = typeof f?.status === 'string' ? f.status : 'draft';
+      const plannedDate =
+        typeof f?.plannedDate === 'string' && f.plannedDate.trim()
+          ? f.plannedDate
+          : undefined;
+      const list = sessionsByCampaign.get(row.campaignId) ?? [];
+      list.push({
+        id: row.id,
+        title: row.title,
+        updatedAt: row.updatedAt,
+        number,
+        status,
+        ...(plannedDate ? { plannedDate } : {}),
+      });
+      sessionsByCampaign.set(row.campaignId, list);
     }
+
+    const now = Date.now();
+    const DAY_MS = 86_400_000;
+    for (const [campaignId, list] of sessionsByCampaign) {
+      const target = entry(campaignId);
+      const newest = list[0];
+      if (newest) {
+        target.nextSession = newest.title;
+        const edited: EditedSessionSummary = {
+          id: newest.id,
+          title: newest.title,
+          updatedAt:
+            newest.updatedAt instanceof Date
+              ? newest.updatedAt.toISOString()
+              : new Date(newest.updatedAt).toISOString(),
+        };
+        target.recentlyEditedSession = edited;
+      }
+      // Match Studio's overviewModel.pickUpcomingSession rule exactly:
+      // non-complete, earliest plannedDate >= now - 24h, else lowest number.
+      const open = list.filter((s) => s.status !== 'complete');
+      const upcoming = open
+        .map((s) => ({
+          s,
+          at: s.plannedDate ? Date.parse(s.plannedDate) : Number.NaN,
+        }))
+        .filter(({ at }) => !Number.isNaN(at) && at >= now - DAY_MS)
+        .sort((a, b) => a.at - b.at);
+      const picked =
+        upcoming[0]?.s ??
+        [...open].sort((a, b) => a.number - b.number)[0];
+      if (picked) {
+        const planned: PlannedSessionSummary = {
+          id: picked.id,
+          number: picked.number,
+          title: picked.title,
+          ...(picked.plannedDate ? { plannedDate: picked.plannedDate } : {}),
+        };
+        target.nextPlannedSession = planned;
+      }
+    }
+
+    for (const row of publishedRevs.rows) {
+      if (
+        typeof row.latestPublishedRevision === 'number' &&
+        Number.isFinite(row.latestPublishedRevision)
+      ) {
+        entry(row.campaignId).latestPublishedRevision =
+          row.latestPublishedRevision;
+      }
+    }
+
+    for (const row of activeRunRows.rows) {
+      const target = entry(row.campaignId);
+      const list = target.activeRuns ?? [];
+      const activeRun: ActiveRunSummary = {
+        activationId: row.activationId,
+        planId: row.planId,
+        ...(row.planTitle ? { planTitle: row.planTitle } : {}),
+        pinnedRevision: row.pinnedRevision,
+        roomCode: row.roomCode,
+        currentBeat: row.currentBeat,
+        status: row.status,
+      };
+      list.push(activeRun);
+      target.activeRuns = list;
+    }
+
     return summaries;
   }
 
@@ -557,35 +715,47 @@ export class CampaignPrepRepository extends BaseRepository {
     revision: CampaignPrepObjectRevisionRecord;
   }> {
     return this.withTransaction(client, async (executor) => {
-      const objectResult = await executor.query<CampaignPrepObjectRecord>(
-        object.id
-          ? `INSERT INTO campaign_objects
-               (id, "campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
-             RETURNING *`
-          : `INSERT INTO campaign_objects
-               ("campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
-             VALUES ($1, $2, $3, $4, $5, $6, $6)
-             RETURNING *`,
-        object.id
-          ? [
-              object.id,
-              object.campaignId,
-              object.kind,
-              object.title,
-              revision.revision,
-              object.status ?? 'draft',
-              object.createdBy,
-            ]
-          : [
-              object.campaignId,
-              object.kind,
-              object.title,
-              revision.revision,
-              object.status ?? 'draft',
-              object.createdBy,
-            ],
-      );
+      let objectResult;
+      try {
+        objectResult = await executor.query<CampaignPrepObjectRecord>(
+          object.id
+            ? `INSERT INTO campaign_objects
+                 (id, "campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
+               RETURNING *`
+            : `INSERT INTO campaign_objects
+                 ("campaignId", kind, title, "currentRevision", status, "createdBy", "updatedBy")
+               VALUES ($1, $2, $3, $4, $5, $6, $6)
+               RETURNING *`,
+          object.id
+            ? [
+                object.id,
+                object.campaignId,
+                object.kind,
+                object.title,
+                revision.revision,
+                object.status ?? 'draft',
+                object.createdBy,
+              ]
+            : [
+                object.campaignId,
+                object.kind,
+                object.title,
+                revision.revision,
+                object.status ?? 'draft',
+                object.createdBy,
+              ],
+        );
+      } catch (error) {
+        if (
+          isUniqueViolation(error) &&
+          (error as { constraint?: unknown }).constraint ===
+            'campaign_objects_pkey'
+        ) {
+          throw new CampaignPrepRevisionConflictError(object.id ?? '', 0);
+        }
+        throw error;
+      }
       const createdObject = objectResult.rows[0];
       const createdRevision = await this.insertRevision(
         createdObject.id,
@@ -818,12 +988,14 @@ export class CampaignPrepRepository extends BaseRepository {
       params.push(sessionId);
       query += ` AND "sessionId" = $2`;
     }
-    query += ` ORDER BY "createdAt" DESC LIMIT 1`;
+    query += sessionId ? ' LIMIT 1' : ' LIMIT 2';
 
     const result = await executor.query<SessionPlanActivationRecord>(
       query,
       params,
     );
+    if (!sessionId && result.rows.length > 1)
+      throw new SessionPlanActivationError('Multiple active runs. Select the connected table.', 'conflict');
     const activation = result.rows[0];
     if (!activation) return null;
 
@@ -867,6 +1039,73 @@ export class CampaignPrepRepository extends BaseRepository {
       activation,
       plan: revision.data as SessionPlan,
     };
+  }
+
+  async listActiveSessionPlanActivations(
+    campaignId: string,
+    client?: PoolClient,
+  ): Promise<
+    Array<{
+      activation: SessionPlanActivationRecord;
+      planTitle: string | null;
+      latestPublishedRevision: number | null;
+    }>
+  > {
+    const executor = this.getExecutor(client);
+    const result = await executor.query<
+      SessionPlanActivationRecord & {
+        planTitle: string | null;
+        latestPublishedRevision: number | null;
+      }
+    >(
+      `SELECT a.*,
+              o.title AS "planTitle",
+              COALESCE(
+                (SELECT MAX(r.revision)::int
+                   FROM campaign_object_revisions r
+                  WHERE r."objectId" = a."sessionPlanId"
+                    AND (r.data ->> 'status') = 'ready'),
+                CASE WHEN o.status = 'ready' THEN o."currentRevision" ELSE NULL END
+              ) AS "latestPublishedRevision"
+       FROM session_plan_activations a
+       LEFT JOIN campaign_objects o ON o.id = a."sessionPlanId"
+       WHERE a."campaignId" = $1 AND a.status = 'active'
+       ORDER BY a."createdAt" DESC`,
+      [campaignId],
+    );
+    return result.rows.map((row) => {
+      const { planTitle, latestPublishedRevision, ...activation } = row;
+      return {
+        activation,
+        planTitle,
+        latestPublishedRevision:
+          typeof latestPublishedRevision === 'number'
+            ? latestPublishedRevision
+            : null,
+      };
+    });
+  }
+
+  async getLatestPublishedPlanRevision(
+    campaignId: string,
+    planId: string,
+    client?: PoolClient,
+  ): Promise<number | null> {
+    const executor = this.getExecutor(client);
+    const result = await executor.query<{ latestPublishedRevision: number | null }>(
+      `SELECT COALESCE(
+                (SELECT MAX(r.revision)::int
+                   FROM campaign_object_revisions r
+                  WHERE r."objectId" = o.id
+                    AND (r.data ->> 'status') = 'ready'),
+                CASE WHEN o.status = 'ready' THEN o."currentRevision" ELSE NULL END
+              ) AS "latestPublishedRevision"
+       FROM campaign_objects o
+       WHERE o.id = $1 AND o."campaignId" = $2 AND o.status <> 'archived'`,
+      [planId, campaignId],
+    );
+    const val = result.rows[0]?.latestPublishedRevision;
+    return typeof val === 'number' && Number.isFinite(val) ? val : null;
   }
 
   async updateSessionPlanActivationProgress(
@@ -1186,17 +1425,13 @@ export class CampaignPrepRepository extends BaseRepository {
     owner: string,
     input: { requestId: string; activationId: string; text: string },
   ) {
+    const normalizedText = input.text.trim();
     return this.withTransaction(undefined, async (client) => {
       const activation = await this.lockActivation(
         campaignId,
         input.activationId,
         client,
       );
-      if (activation.status !== 'active')
-        throw new SessionPlanActivationError(
-          'Session is no longer active',
-          'inactive',
-        );
       const existing = await this.getObject(
         campaignId,
         input.requestId,
@@ -1220,7 +1455,7 @@ export class CampaignPrepRepository extends BaseRepository {
           !('activationId' in fields) ||
           !('text' in fields) ||
           fields.activationId !== input.activationId ||
-          fields.text !== input.text ||
+          fields.text !== normalizedText ||
           existing.kind !== 'inbox-note' ||
           original?.requestId !== input.requestId ||
           original.createdBy !== owner
@@ -1231,6 +1466,8 @@ export class CampaignPrepRepository extends BaseRepository {
           );
         return { id: existing.id };
       }
+      if (activation.status !== 'active')
+        throw new SessionPlanActivationError('Session is no longer active', 'inactive');
       const pinned = await this.getRevision(
         activation.sessionPlanId,
         activation.planRevision,
@@ -1247,7 +1484,7 @@ export class CampaignPrepRepository extends BaseRepository {
         schemaVersion: 1,
         kind: 'inbox-note',
         visibility: 'dm-only',
-        title: input.text.slice(0, 80),
+        title: normalizedText.slice(0, 80),
         createdAt: now,
         updatedAt: now,
         content: {
@@ -1258,7 +1495,7 @@ export class CampaignPrepRepository extends BaseRepository {
             nexusStudio: {
               v: 1,
               fields: {
-                text: input.text,
+                text: normalizedText,
                 createdAt: now,
                 sessionId,
                 activationId: input.activationId,
@@ -1285,6 +1522,28 @@ export class CampaignPrepRepository extends BaseRepository {
       );
       return { id: data.id };
     });
+  }
+
+  /**
+   * True when `assetId` is referenced in any revision of a prep object belonging
+   * to `campaignId`, authorizing cross-account delivery without exposing unattached assets.
+   */
+  async isAssetReferencedInCampaign(
+    campaignId: string,
+    assetId: string,
+  ): Promise<boolean> {
+    if (!assetId || /[\s"'\\/]/.test(assetId)) return false;
+    const escaped = assetId.replace(/[\\%_]/g, '\\$&');
+    const result = await this.pool.query(
+      `SELECT 1
+         FROM campaign_object_revisions r
+         JOIN campaign_objects o ON o.id = r."objectId"
+        WHERE o."campaignId" = $1
+          AND r.data::text LIKE $2 ESCAPE '\\'
+        LIMIT 1`,
+      [campaignId, `%"${escaped}"%`],
+    );
+    return (result.rowCount ?? 0) > 0;
   }
 
   private async insertRevision(

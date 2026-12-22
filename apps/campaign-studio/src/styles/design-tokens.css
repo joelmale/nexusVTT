@@ -45,7 +45,7 @@
   --studio-text-secondary: var(--studio-text-muted);
   --studio-border-hover: var(--studio-border-strong);
   --studio-surface-accent: var(--studio-surface-hover);
-  --studio-surface-sunken: var(--studio-chrome);
+  --studio-surface-sunken: var(--studio-surface-muted);
 
   /* Item rarity scale (grey, green, blue, purple, orange, red-gold). */
   --studio-rarity-none: #8c8f89;
@@ -147,6 +147,7 @@
   --studio-surface: #171a1b;
   --studio-surface-raised: #212527;
   --studio-surface-muted: #131516;
+  --studio-surface-sunken: var(--studio-chrome);
   --studio-surface-hover: #2a2f31;
   --studio-border: #2e3335;
   --studio-border-strong: #454d50;
@@ -171,6 +172,7 @@
   --studio-surface: #131e18;
   --studio-surface-raised: #1c2b23;
   --studio-surface-muted: #0d1712;
+  --studio-surface-sunken: var(--studio-chrome);
   --studio-surface-hover: #24382e;
   --studio-border: #21352a;
   --studio-border-strong: #325241;
@@ -195,6 +197,7 @@
   --studio-surface: #121829;
   --studio-surface-raised: #1b233a;
   --studio-surface-muted: #0e1220;
+  --studio-surface-sunken: var(--studio-chrome);
   --studio-surface-hover: #232d4b;
   --studio-border: #202b47;
   --studio-border-strong: #33436d;
@@ -219,6 +222,7 @@
   --studio-surface: #18191b;
   --studio-surface-raised: #222427;
   --studio-surface-muted: #131415;
+  --studio-surface-sunken: var(--studio-chrome);
   --studio-surface-hover: #2b2e32;
   --studio-border: #2a2d31;
   --studio-border-strong: #41454a;

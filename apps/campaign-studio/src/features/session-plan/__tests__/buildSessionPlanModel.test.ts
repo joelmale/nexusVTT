@@ -11,6 +11,7 @@ import {
   buildCompendiumObjects,
   buildSessionPlanModel,
   findPlannedSession,
+  resolveEncounterMonsters,
 } from '../buildSessionPlanModel';
 
 const ASHES = getFixtureBundle('ashes-of-veyra')!;
@@ -91,7 +92,7 @@ describe('buildSessionPlanModel', () => {
         id: 'homebrew-ash-wraith',
         title: 'Ash Wraith',
         subtitle: 'CR 5 undead',
-        type: 'encounter',
+        type: 'npc',
       },
     );
 
@@ -101,7 +102,7 @@ describe('buildSessionPlanModel', () => {
       id: 'homebrew-cinder-hound',
       title: 'Cinder Hound',
       subtitle: 'CR 2 fiend',
-      type: 'encounter',
+      type: 'npc',
     });
 
     expect(compendium.find((item) => item.id === 'item-veyra-signet')).toEqual({
@@ -122,7 +123,7 @@ describe('buildSessionPlanModel', () => {
       id: 'srd-bandit',
       title: 'Bandit',
       subtitle: 'CR 1/8 humanoid',
-      type: 'encounter',
+      type: 'npc',
     });
 
     expect(
@@ -299,5 +300,45 @@ describe('buildSessionPlanModel', () => {
     expect(result?.steps[0]?.encounterMonsters?.[0]?.name).toBe('Bandit');
     expect(result?.steps[1]?.referenceLabel).toBe('Captain Serin');
     expect(result?.steps[1]?.body).toBeUndefined();
+  });
+
+  it('exposes all libraryObjects without a 5-item cap and resolves encounter monsters directly', () => {
+    const extraObjects = Array.from({ length: 8 }, (_, index) => ({
+      id: `lib-${index + 1}`,
+      title: `Object ${index + 1}`,
+      kind: 'npc' as const,
+      folderActId: '',
+      updatedLabel: 'Saved',
+    }));
+    const encounter = {
+      ...ASHES.encounters[0],
+      id: 'enc-direct',
+      composition: [
+        {
+          name: 'Bandit',
+          count: 1,
+          ruleset: '2014-srd' as const,
+          role: 'Skirmisher',
+          monsterKey: 'srd:bandit',
+          cr: '1/8',
+        },
+      ],
+    };
+
+    const result = buildSessionPlanModel(
+      {
+        ...ASHES,
+        libraryObjects: extraObjects,
+        encounters: [encounter],
+      },
+      'session-12',
+    );
+    expect(result?.recentObjects).toHaveLength(8);
+    expect(
+      resolveEncounterMonsters(
+        { encounters: [encounter], homebrewMonsters: [] },
+        'enc-direct',
+      ).map((m) => m.name),
+    ).toEqual(['Bandit']);
   });
 });

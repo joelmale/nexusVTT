@@ -6,10 +6,12 @@ import {
   anchorFromKey,
   anchorKey,
   audienceFromShare,
+  audienceStatusLabel,
   audienceSummary,
   bodyPreview,
   buildNotesModel,
   filterOptions,
+  noteAudienceStatus,
   noteDraftToPatch,
   noteToDraft,
   shareMode,
@@ -113,9 +115,25 @@ describe('preview and audience', () => {
     expect(audienceFromShare('selected', ['pc'])).toEqual(['pc']);
     expect(audienceFromShare('all', ['pc'])).toBe('all');
     expect(audienceSummary(['a', 'z'], [{ id: 'a', name: 'Ada' }])).toBe(
-      'Shared with Ada, z',
+      'Audience: Ada, z',
     );
-    expect(audienceSummary('all', [])).toBe('Shared with all players');
+    expect(audienceSummary('all', [])).toBe('Audience: all players');
+    expect(audienceStatusLabel(noteAudienceStatus(note('p', 0)))).toBe(
+      'Private',
+    );
+    expect(
+      audienceStatusLabel(noteAudienceStatus(note('r', 0, { audience: 'all' }))),
+    ).toBe('Ready for reveal');
+    expect(
+      audienceStatusLabel(
+        noteAudienceStatus(note('s', 0, { audience: ['pc-1'] })),
+      ),
+    ).toBe('Audience selected (table broadcast unavailable)');
+    expect(
+      audienceStatusLabel(
+        noteAudienceStatus({ ...note('v', 0, { audience: 'all' }), sentToRoom: true }),
+      ),
+    ).toBe('Sent to this room');
   });
 });
 

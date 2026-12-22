@@ -3,8 +3,8 @@
  * @description Connected production user dashboard using the TTRPG Gothic/Fantasy Atomic Design redesign.
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useGameStore } from '@/stores/gameStore';
 import { useCharacterCreationLauncher } from '@/hooks';
 import { clearAll, seedData } from '@/services/devSeed';
@@ -19,12 +19,18 @@ import type { GameConfig, PlayerCharacter } from '@/types/game';
 import { CampaignHome } from './campaign-home';
 import { DashboardLayout } from './Dashboard/templates/DashboardLayout';
 import type {
+  ActiveRunSummary,
   CharacterRecord as LayoutCharacter,
   CharacterStats,
   TableRecord,
 } from './Dashboard/types';
 import { JoinTableModal } from './Dashboard/organisms/JoinTableModal';
-import { NewCampaignModal } from './Dashboard/organisms/NewCampaignModal';
+import { ModalShell } from './Dashboard/organisms/ModalShell';
+import { Button } from './Dashboard/atoms/Button';
+import {
+  NewCampaignModal,
+  type CreateCampaignOptions,
+} from './Dashboard/organisms/NewCampaignModal';
 import type {
   DashboardSummary,
   HeroSummary,
@@ -134,6 +140,10 @@ const toLayoutTable = (table: TableSummary): TableRecord => ({
   name: table.name,
   subtitle: table.description ?? '',
   role: table.role,
+  campaignRole: table.campaignRole,
+  capabilities: table.capabilities,
+  edition: table.edition,
+  mode: table.mode,
   dmName: table.dmName,
   roomCode: table.roomCode,
   status: table.status,
@@ -154,6 +164,7 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
   view = 'dashboard',
 }) => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   // Narrow selectors: the old `useGameStore()` (no selector) subscribed to the
   // whole store.
   const user = useGameStore((state) => state.user);
@@ -177,6 +188,15 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
   // Create Campaign Modal State
   const [campaignModalOpen, setCampaignModalOpen] = useState(false);
   const [renamingTable, setRenamingTable] = useState<TableRecord | null>(null);
+  const [recentlyCreatedCampaign, setRecentlyCreatedCampaign] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [runChooser, setRunChooser] = useState<{
+    table: TableRecord;
+    runs: ActiveRunSummary[];
+  } | null>(null);
+  const autoLaunchKeyRef = useRef<string | null>(null);
 
   // Auth guard — wait for the initial /auth/me probe to resolve before deciding.
   // Redirect only when auth is confirmed resolved AND the user is not signed in,
@@ -267,26 +287,113 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
     }
   };
 
-  // DM: open (or reopen) the table under its remembered room code.
-  const handlePlayCampaign = async (table: TableRecord) => {
-    const gameConfig: GameConfig = {
-      name: table.name,
-      description: table.subtitle,
-      estimatedTime: '',
-      campaignType: 'campaign',
-      maxPlayers: 6,
-      campaignId: table.id,
-      preferredRoomCode: table.roomCode?.toUpperCase(),
-    };
+  // DM: open (or reopen) the table under its remembered or active-run room code.
+  const launchCampaignRun = useCallback(
+    async (
+      table: TableRecord,
+      options?: { activationId?: string; roomCode?: string; openRunSheet?: boolean },
+    ) => {
+      if (table.capabilities && !table.capabilities.canRunTable) {
+        alert('Only the campaign owner can open or drive the live table.');
+        return;
+      }
+      const preferredCode = (
+        options?.roomCode ||
+        table.roomCode ||
+        ''
+      )
+        .trim()
+        .toUpperCase();
+      const gameConfig: GameConfig = {
+        name: table.name,
+        description: table.subtitle,
+        estimatedTime: '',
+        campaignType: 'campaign',
+        maxPlayers: 6,
+        campaignId: table.id,
+        preferredRoomCode:
+          preferredCode && preferredCode !== 'DEFAULT'
+            ? preferredCode
+            : undefined,
+      };
 
-    try {
-      const roomCode = await createGameRoom(gameConfig, false);
-      navigate(`/lobby/game/${roomCode}`);
-    } catch (error) {
-      console.error('Failed to play campaign:', error);
-      alert('Failed to open campaign. Please try again.');
+      try {
+        const roomCode = await createGameRoom(gameConfig, false);
+        const query = new URLSearchParams();
+        if (options?.activationId) {
+          query.set('activationId', options.activationId);
+        }
+        if (options?.openRunSheet || options?.activationId) {
+          query.set('panel', 'session-plan');
+        }
+        const suffix = query.toString() ? `?${query.toString()}` : '';
+        navigate(`/lobby/game/${roomCode}${suffix}`);
+      } catch (error) {
+        console.error('Failed to play campaign:', error);
+        alert('Failed to open campaign. Please try again.');
+      }
+    },
+    [createGameRoom, navigate],
+  );
+
+  const handlePlayCampaign = async (table: TableRecord) => {
+    const activeRuns = table.prep?.activeRuns ?? [];
+    if (activeRuns.length > 1) {
+      setRunChooser({ table, runs: activeRuns });
+      return;
     }
+    const singleRun = activeRuns.length === 1 ? activeRuns[0] : undefined;
+    await launchCampaignRun(table, {
+      activationId: singleRun?.activationId,
+      roomCode: singleRun?.roomCode,
+      openRunSheet: Boolean(singleRun),
+    });
   };
+
+  useEffect(() => {
+    const launchCampaignId = searchParams.get('campaignId');
+    const launchActivationId = searchParams.get('activationId');
+    const openTarget = searchParams.get('open');
+    if (
+      !isAuthenticated ||
+      !summary ||
+      !launchCampaignId ||
+      (!launchActivationId && openTarget !== 'run-sheet')
+    ) {
+      return;
+    }
+    const launchKey = `${launchCampaignId}:${launchActivationId ?? ''}:${openTarget ?? ''}`;
+    if (autoLaunchKeyRef.current === launchKey) return;
+    const match = summary.runs.find((item) => item.id === launchCampaignId);
+    if (!match) return;
+    const table = toLayoutTable(match);
+    const matchedRun = launchActivationId
+      ? table.prep?.activeRuns?.find(
+          (run) => run.activationId === launchActivationId,
+        )
+      : table.prep?.activeRuns?.[0];
+    const timer = window.setTimeout(() => {
+      autoLaunchKeyRef.current = launchKey;
+      if (
+        !launchActivationId &&
+        (table.prep?.activeRuns?.length ?? 0) > 1
+      ) {
+        setRunChooser({ table, runs: table.prep!.activeRuns! });
+        return;
+      }
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('campaignId');
+      nextParams.delete('activationId');
+      nextParams.delete('open');
+      setSearchParams(nextParams, { replace: true });
+      void launchCampaignRun(table, {
+        activationId: launchActivationId ?? matchedRun?.activationId,
+        roomCode: matchedRun?.roomCode,
+        openRunSheet: true,
+      });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated, launchCampaignRun, searchParams, setSearchParams, summary]);
 
   // Player: rejoin with the hero bound to this table. With no known hero, fall
   // back to the join modal at the hero step.
@@ -359,7 +466,11 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
     setCampaignModalOpen(true);
   };
 
-  const handleCampaignSubmit = async (name: string, description: string) => {
+  const handleCampaignSubmit = async (
+    name: string,
+    description: string,
+    options?: CreateCampaignOptions,
+  ) => {
     const res = await fetch('/api/campaigns', {
       method: 'POST',
       credentials: 'include',
@@ -367,6 +478,8 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
       body: JSON.stringify({
         name,
         description: description || undefined,
+        edition: options?.edition ?? '2024',
+        mode: options?.mode ?? 'campaign',
       }),
     });
     if (!res.ok) {
@@ -375,8 +488,21 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
         body.error || `Failed to create campaign (HTTP ${res.status})`,
       );
     }
+    const created: unknown = await res.json();
     setCampaignModalOpen(false);
     await fetchDashboardData();
+    if (
+      created &&
+      typeof created === 'object' &&
+      'id' in created &&
+      typeof created.id === 'string'
+    ) {
+      const createdName =
+        'name' in created && typeof created.name === 'string'
+          ? created.name
+          : name;
+      setRecentlyCreatedCampaign({ id: created.id, name: createdName });
+    }
   };
 
   const handleCreateCharacter = () => {
@@ -444,6 +570,12 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
     <>
       {view === 'campaign-home' ? (
         <CampaignHome
+          heroes={heroes}
+          onCreateCharacter={handleCreateCharacter}
+          onPlayAs={handlePlayAs}
+          onDeleteHero={handleDeleteCharacter}
+          onRenameTable={setRenamingTable}
+          onDeleteTable={handleDeleteCampaign}
           userName={user.displayName || user.name || 'Traveler'}
           tables={[...runs, ...joined]}
           lastTable={summary?.lastTable}
@@ -453,6 +585,12 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
           onJoin={handleJoinWithCode}
           onOpenTable={handleOpenTable}
           onCreateCampaign={handleCreateCampaign}
+          recentlyCreatedCampaign={recentlyCreatedCampaign}
+          onOpenCreatedTable={(createdId) => {
+            const found = runs.find((r) => r.id === createdId);
+            if (found) void handleOpenTable(found);
+          }}
+          onDismissCreated={() => setRecentlyCreatedCampaign(null)}
         />
       ) : (
         <DashboardLayout
@@ -476,6 +614,12 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
             window.location.assign(getCampaignStudioUrl())
           }
           onCreateCampaign={handleCreateCampaign}
+          recentlyCreatedCampaign={recentlyCreatedCampaign}
+          onOpenCreatedTable={(createdId) => {
+            const found = runs.find((r) => r.id === createdId);
+            if (found) void handleOpenTable(found);
+          }}
+          onDismissCreated={() => setRecentlyCreatedCampaign(null)}
           onPlayAs={handlePlayAs}
           onOpenCharacterForge={() =>
             window.location.assign(getCharacterForgeUrl())
@@ -516,6 +660,51 @@ export const Dashboard: React.FC<{ view?: 'dashboard' | 'campaign-home' }> = ({
           onCreate={handleRenameSubmit}
           onClose={() => setRenamingTable(null)}
         />
+      )}
+
+      {/* Multi-run chooser when a campaign has >1 active session plan runs */}
+      {runChooser && (
+        <ModalShell
+          title={`Resume ${runChooser.table.name}`}
+          onClose={() => setRunChooser(null)}
+        >
+          <p className="text-sm font-serif text-[#f1e6d3]/85 mb-3">
+            Multiple active session runs exist for this campaign. Choose which
+            connected run to resume:
+          </p>
+          <div className="flex flex-col gap-2">
+            {runChooser.runs.map((run) => (
+              <div
+                key={run.activationId}
+                className="flex items-center justify-between gap-3 rounded-sm border border-[#8c6b4a]/40 bg-[#1a1d23] px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-[#f1e6d3]">
+                    {run.planTitle || 'Session Run'} · r{run.pinnedRevision}
+                  </p>
+                  <p className="text-xs text-[#cbd5e1]/80">
+                    Room {run.roomCode.toUpperCase()} · Beat {run.currentBeat + 1}
+                  </p>
+                </div>
+                <Button
+                  variant="bronze"
+                  className="text-xs"
+                  onClick={() => {
+                    const target = runChooser.table;
+                    setRunChooser(null);
+                    void launchCampaignRun(target, {
+                      activationId: run.activationId,
+                      roomCode: run.roomCode,
+                      openRunSheet: true,
+                    });
+                  }}
+                >
+                  Resume run
+                </Button>
+              </div>
+            ))}
+          </div>
+        </ModalShell>
       )}
     </>
   );

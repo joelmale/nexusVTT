@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { SessionPlan as ContractPlan } from '@nexus/game-contracts';
 
 import {
-  authoringToContract,
   contractToAuthoring,
   draftContractPlan,
   normalizeAuthoring,
@@ -90,7 +89,7 @@ describe('authoringAdapter', () => {
     });
   });
 
-  describe('draftContractPlan / authoringToContract', () => {
+  describe('draftContractPlan', () => {
     it('emits contract visibility (players | dm-only) and valid UUIDs for all steps', () => {
       const contract = draftContractPlan({
         plan: {
@@ -109,7 +108,6 @@ describe('authoringAdapter', () => {
         updatedAt: '2026-10-28T01:00:00.000Z',
       });
 
-      expect(authoringToContract).toBe(draftContractPlan);
       expect(contract.steps).toHaveLength(2);
       expect(contract.steps[0]?.id).toBe(
         '11111111-1111-4111-8111-111111111111',
@@ -283,10 +281,29 @@ describe('authoringAdapter', () => {
 
       expect(authoring.steps[4]).toMatchObject({
         order: 5,
-        kind: 'note',
+        kind: 'reminder',
         body: 'Award milestone level.',
         visibility: 'shared',
       });
+    });
+
+    it('preserves explicit reminder steps separately from open-entry notes across draft normalization', () => {
+      const parsed = normalizeAuthoring({
+        ...SAMPLE_AUTHORING,
+        steps: [
+          {
+            id: 'f6666666-6666-4666-8666-666666666666',
+            order: 1,
+            kind: 'reminder',
+            track: 'parallel',
+            title: 'Call for Perception check',
+            durationMinutes: 0,
+            visibility: 'dm-only',
+            body: 'Hidden door behind the bookcase',
+          },
+        ],
+      });
+      expect(parsed.steps[0]?.kind).toBe('reminder');
     });
   });
 });

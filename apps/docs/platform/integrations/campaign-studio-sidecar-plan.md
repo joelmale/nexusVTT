@@ -5,8 +5,8 @@ description: Project-specific architecture for campaign preparation objects that
 
 # Nexus Campaign Studio sidecar plan
 
-Date: 2026-09-25  
-Status: In progress. Phase A and the session-plan publish/activate/encounter-deploy slice are built; remaining work is tracked in the section pages plan §5.7.  
+Date: 2026-09-25 (updated 2026-12-18)  
+Status: Phases 0–5 implemented; Phase 6 backend hardening, responsive map/notes/assets polish, legacy Dexie/Codex cleanup, and documentation alignment in progress.  
 Scope: DM campaign preparation, authored campaign objects, and activation into
 Nexus VTT
 
@@ -276,10 +276,10 @@ Add VTT PostgreSQL tables along these lines:
 Keep `library_objects` for reusable game definitions. Do not place notes,
 locations, or session plans in that table merely to reuse its repository.
 
-Dexie in the current DM UI becomes a draft cache and offline outbox. It must
-not remain the only copy of campaign prep. Migrate current local campaigns by
-previewing the import, validating each object, mapping IDs, and then uploading
-through authenticated APIs.
+The legacy v1 Dexie store and `/codex-api` shell have been removed. Campaign
+Studio stores canonical campaign prep in PostgreSQL via authenticated VTT APIs
+and keeps unsaved edits in memory per tab with revision conflict comparison and
+optional private draft JSON downloads for manual recovery.
 
 ### API shape
 
@@ -291,10 +291,23 @@ POST   /api/campaigns/:campaignId/prep/objects
 GET    /api/campaigns/:campaignId/prep/objects/:objectId
 PUT    /api/campaigns/:campaignId/prep/objects/:objectId
 POST   /api/campaigns/:campaignId/prep/objects/:objectId/publish
+POST   /api/campaigns/:campaignId/prep/objects/:objectId/archive
+POST   /api/campaigns/:campaignId/prep/objects/:objectId/restore
+POST   /api/campaigns/:campaignId/prep/objects/:objectId/retire
+POST   /api/campaigns/:campaignId/prep/objects/:objectId/pin
+GET    /api/campaigns/:campaignId/prep/objects/:objectId/revisions
+GET    /api/campaigns/:campaignId/prep/pins
 GET    /api/campaigns/:campaignId/prep/backlinks/:objectId
-GET    /api/campaigns/:campaignId/prep/search
+GET    /api/campaigns/:campaignId/prep/backup
+POST   /api/campaigns/:campaignId/prep/restore-copy
+POST   /api/campaigns/:campaignId/prep/outcomes
 POST   /api/campaigns/:campaignId/session-plans/:planId/activate
 ```
+
+`POST .../retire` is a backend lifecycle endpoint (not currently exposed as a
+destructive button in the Studio UI); Studio uses `archive` and `restore` for
+recoverable removal. In-campaign authoring search runs in memory over the loaded
+bundle (`searchCampaign.ts`).
 
 Authoring writes use expected revision checks. Activation uses an idempotent
 domain command and receipt. The activation transaction pins the plan revision
@@ -379,8 +392,8 @@ play must follow the VTT canvas boundary rules.
 
 Generate graph edges from typed links and explicit relationship records. Do
 not make the graph editor its own source of truth. A timeline is a filtered
-view of sessions, quests, and dated campaign entries. These are valuable after
-the object/link foundation is stable and are not MVP blockers.
+view of sessions, quests, and dated campaign entries. Both are implemented as
+read-only projections over the loaded campaign bundle.
 
 ## 8. Application structure
 
@@ -451,8 +464,8 @@ activation behavior.
 
 - Add versioned PostgreSQL repositories and authenticated campaign-scoped APIs.
 - Enforce DM/editor authorization and expected revision checks.
-- Convert Dexie to an offline draft cache/outbox and implement a reviewed local
-  data migration.
+- Replace legacy Dexie storage with canonical PostgreSQL persistence and
+  in-memory draft recovery on failed saves.
 - Move Campaign Studio document reads to VTT-authorized routes.
 
 Gate: a DM can edit on one browser, reload or open another browser, and see the
@@ -489,12 +502,11 @@ valid VTT scene without copying image data into campaign JSON.
 
 ### Phase 5: collaboration and advanced views
 
-- Add co-DM editing, conflict UI, activity history, and player visibility.
-- Add relationship graph and timeline projections.
-- Add versioned backup/import bundles with dependency manifests.
-
-Gate: concurrent edits have one clear outcome, private material does not leak,
-and exports round-trip through current schemas.
+- Implemented: co-DM editing (owner/co-DM RBAC), field-by-field 409 conflict
+  UI, revision history, player view/visibility controls, relationship graph and
+  timeline projections, and signed backup/restore-as-copy exports.
+- Gate: concurrent edits have one clear outcome, private material does not leak,
+  and exports round-trip through current schemas.
 
 ## 10. Verification and operational requirements
 

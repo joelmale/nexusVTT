@@ -213,6 +213,7 @@ export interface CampaignFixtureBundle extends CampaignCollections {
   /** URL segment, matches the catalog slug. */
   slug: string;
   campaignId: FixtureId;
+  campaignRole?: 'owner' | 'co-dm';
   lifecycle: CampaignLifecycle;
   catalog: CampaignCatalogEntry;
   source: BundleSource;

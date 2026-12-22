@@ -7,6 +7,7 @@ import {
 import type { CampaignCatalogEntry } from '../campaign-catalog/types';
 import { crownOfCinders } from '../crown-of-cinders';
 import { lanternsOfMourningfen } from '../lanterns-of-mourningfen';
+import { silentNightDeadlyAudit } from '../silent-night-deadly-audit';
 import { starsBelowKharad } from '../stars-below-kharad';
 import { tidesOfBetrayal } from '../tides-of-betrayal';
 import type {
@@ -31,6 +32,7 @@ const FIXTURES: Record<string, FixtureModule> = {
   'lanterns-of-mourningfen': lanternsOfMourningfen,
   'stars-below-kharad': starsBelowKharad,
   'tides-of-betrayal': tidesOfBetrayal,
+  'silent-night-deadly-audit': silentNightDeadlyAudit,
 };
 
 /** Only Ashes has live publish/activate wiring for session plans. */
@@ -200,7 +202,7 @@ export function createEmptyBundle(
     subtitle: summary.description ?? '',
     premise: summary.description ?? '',
     ruleset: 'D&D 5e',
-    edition: '2024',
+    edition: summary.edition === '2014' ? '2014' : '2024',
     lifecycle: 'draft',
     tier: 'tier-1',
     tags: [],

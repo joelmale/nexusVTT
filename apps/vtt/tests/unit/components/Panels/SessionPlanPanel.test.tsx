@@ -346,6 +346,7 @@ describe('SessionPlanPanel', () => {
                 data: {
                   id: 'scene-docks-1',
                   name: 'Glass Harbor Docks',
+                  fogPreset: { mode: 'concealed', revealedShapes: [] },
                   backgroundAssetRef: {
                     target: 'asset',
                     assetId: 'glass-harbor-map',
@@ -405,6 +406,208 @@ describe('SessionPlanPanel', () => {
         '/demo/ashes-of-veyra/glass-harbor-map.png',
       );
       expect(updatedScene.gridSettings.size).toBe(100);
+      expect(updatedScene.fog).toEqual({ enabled: true, shapes: [] });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('creates new scene with offset hex grid, lighting, and fogPreset before setActiveScene, and preserves prior fog reveals on scene reuse (CS-INT-03)', async () => {
+    useGameStore.setState({
+      sceneState: {
+        activeSceneId: 'existing-other-scene',
+        scenes: [
+          {
+            id: 'existing-other-scene',
+            name: 'Tavern Courtyard',
+            description: 'Played scene',
+            backgroundImage: {
+              url: '/tavern.png',
+              width: 1000,
+              height: 1000,
+              offsetX: -500,
+              offsetY: -500,
+              scale: 1,
+            },
+            gridSettings: {
+              enabled: true,
+              type: 'square',
+              size: 100,
+              color: '#ffffff',
+              opacity: 0.2,
+              snapToGrid: true,
+              showToPlayers: true,
+            },
+            lightingSettings: {
+              enabled: false,
+              globalIllumination: true,
+              ambientLight: 1,
+              darkness: 0,
+            },
+            fog: { enabled: false, shapes: [] },
+            placedTokens: [],
+            placedProps: [],
+            drawings: [],
+            visibility: 'everyone',
+            createdAt: 0,
+            updatedAt: 0,
+            roomCode: 'room-abc',
+          },
+          {
+            id: 'played-scene-id',
+            name: 'Already Played Harbor',
+            description: 'Has existing reveals',
+            sourceTemplateRef: { id: 'scene-played', revision: 1 },
+            gridSettings: {
+              enabled: true,
+              type: 'hex',
+              size: 80,
+              color: '#ffffff',
+              opacity: 0.2,
+              snapToGrid: true,
+              showToPlayers: true,
+            },
+            fog: {
+              enabled: true,
+              shapes: [{ id: 'reveal-1', type: 'rect', x: 0, y: 0, width: 120, height: 120 }],
+            },
+            placedTokens: [],
+            placedProps: [],
+            drawings: [],
+            visibility: 'everyone',
+            createdAt: 0,
+            updatedAt: 0,
+            roomCode: 'room-abc',
+          },
+        ],
+      },
+    });
+
+    vi.mocked(campaignPrepClient.getActiveSessionPlan).mockResolvedValueOnce({
+      activation: { ...mockActivation, currentStepIndex: 1 },
+      plan: {
+        ...mockPlan,
+        steps: [
+          ...mockPlan.steps,
+          {
+            id: 'step-played',
+            title: 'Return to Harbor',
+            estimatedMinutes: 10,
+            visibility: 'players' as const,
+            type: 'activate-scene' as const,
+            track: 'main' as const,
+            sceneTemplateRef: {
+              target: 'campaign-object' as const,
+              campaignId: 'camp-123',
+              id: 'scene-played',
+              revision: 1,
+            },
+          },
+        ],
+      },
+    });
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/prep/objects/')) {
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              revision: {
+                data: {
+                  id: 'scene-docks-1',
+                  name: 'Smuggler Shoals',
+                  fogPreset: { mode: 'concealed', revealedShapes: [] },
+                  backgroundAssetRef: {
+                    target: 'asset',
+                    assetId: 'glass-harbor-map',
+                  },
+                  grid: {
+                    enabled: true,
+                    type: 'hex',
+                    size: 75,
+                    offsetX: 12,
+                    offsetY: -8,
+                    snapToGrid: false,
+                  },
+                  lighting: {
+                    enabled: true,
+                    globalIllumination: false,
+                    ambientLight: 0.2,
+                    darkness: 0.8,
+                  },
+                },
+              },
+            }),
+        } as Response);
+      }
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve([]),
+      } as Response);
+    });
+
+    try {
+      render(
+        <SessionPlanPanel isPopout={false} link={mockLink} onClose={vi.fn()} />,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByText('Glass Harbor Docks Scene')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: /activate scene/i }));
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/created and activated scene: smuggler shoals/i),
+        ).toBeInTheDocument();
+      });
+
+      const createdScene = useGameStore
+        .getState()
+        .sceneState.scenes.find((s) => s.name === 'Smuggler Shoals');
+      expect(createdScene).toBeDefined();
+      expect(createdScene!.gridSettings).toMatchObject({
+        enabled: true,
+        type: 'hex',
+        size: 75,
+        offsetX: 12,
+        offsetY: -8,
+        snapToGrid: false,
+      });
+      expect(createdScene!.lightingSettings).toEqual({
+        enabled: true,
+        globalIllumination: false,
+        ambientLight: 0.2,
+        darkness: 0.8,
+      });
+      expect(createdScene!.fog).toEqual({ enabled: true, shapes: [] });
+      expect(useGameStore.getState().sceneState.activeSceneId).toBe(
+        createdScene!.id,
+      );
+
+      // Reusing an already-played scene preserves its prior fog reveals
+      fireEvent.click(
+        screen.getByRole('button', { name: /Step 6: Return to Harbor/i }),
+      );
+      const returnButtons = screen.getAllByRole('button', {
+        name: /activate scene/i,
+      });
+      fireEvent.click(returnButtons[returnButtons.length - 1]);
+
+      await waitFor(() => {
+        expect(
+          screen.getByText(/switched to scene: already played harbor/i),
+        ).toBeInTheDocument();
+      });
+      const reused = useGameStore
+        .getState()
+        .sceneState.scenes.find((s) => s.id === 'played-scene-id');
+      expect(reused!.fog?.shapes).toHaveLength(1);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -995,5 +1198,84 @@ describe('SessionPlanPanel', () => {
         status: 'active',
       });
     });
+  });
+
+  it('clears feedback caches when activation.id changes and offers outcome save/retry on completion (CS-INT-05, CS-INT-12)', async () => {
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 503,
+    })) as unknown as typeof fetch;
+    vi.stubGlobal('fetch', fetchMock);
+
+    vi.mocked(campaignPrepClient.getActiveSessionPlan)
+      .mockResolvedValueOnce({
+        activation: mockActivation,
+        plan: mockPlan,
+      })
+      .mockResolvedValueOnce({
+        activation: { ...mockActivation, id: 'act-restarted', revision: 1 },
+        plan: mockPlan,
+      });
+
+    vi.mocked(campaignPrepClient.advanceActivationStep).mockResolvedValueOnce({
+      ...mockActivation,
+      currentStepIndex: 1,
+      revision: 8,
+    });
+    vi.mocked(campaignPrepClient.updateActivationProgress).mockResolvedValueOnce({
+      ...mockActivation,
+      status: 'completed',
+      revision: 8,
+    });
+
+    render(
+      <SessionPlanPanel isPopout={false} link={mockLink} onClose={vi.fn()} />,
+    );
+
+    await screen.findByText('Session 12 - The Glass Harbor');
+    // Type an unsaved private outcome
+    fireEvent.click(screen.getByText('Record outcome'));
+    const outcomeBox = screen.getByLabelText('Private session outcome');
+    fireEvent.change(outcomeBox, {
+      target: { value: 'Spared the harbormaster' },
+    });
+
+    // Click Complete Session -> inline prompt appears instead of losing outcome
+    fireEvent.click(screen.getByRole('button', { name: /complete session/i }));
+    const saveAndFinishBtn = await screen.findByRole('button', {
+      name: 'Save outcome and finish',
+    });
+    await screen.findByRole('button', { name: 'Finish without outcome' });
+
+    // First attempt fails -> outcome text stays intact and completion does not run yet
+    fireEvent.click(saveAndFinishBtn);
+    await screen.findByText(/Save unconfirmed/i);
+    expect(outcomeBox).toHaveValue('Spared the harbormaster');
+    expect(campaignPrepClient.updateActivationProgress).not.toHaveBeenCalled();
+
+    // Retry succeeds -> outcome clears and session finishes showing Completed Run Summary
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({
+        ok: true,
+        status: 201,
+        json: async () => ({ id: 'note-1' }),
+      })) as unknown as typeof fetch,
+    );
+    fireEvent.click(saveAndFinishBtn);
+    const completedSummary = await screen.findByTestId('completed-run-summary');
+    expect(completedSummary).toHaveTextContent(
+      /Run completed for Session 12 - The Glass Harbor/i,
+    );
+    expect(
+      screen.getByRole('link', { name: /review in studio/i }),
+    ).toHaveAttribute('href', expect.stringContaining('/campaigns/camp-123/notes?tab=inbox'));
+
+    // Refresh loads a restarted activation -> old completed state & feedback cleared
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh run sheet' }));
+    await waitFor(() => {
+      expect(screen.queryByTestId('completed-run-summary')).toBeNull();
+    });
+    vi.unstubAllGlobals();
   });
 });

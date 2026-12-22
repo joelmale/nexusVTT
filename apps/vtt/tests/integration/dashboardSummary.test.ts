@@ -227,4 +227,160 @@ describeIntegration('DashboardRepository.getSummary', () => {
       roster: [{ userName: 'Pat Player', online: false }],
     });
   });
+
+  it('includes co-DM campaigns in runs with prep counts and excludes them from joined', async () => {
+    const owner = await user('Owner DM');
+    const coDm = await user('Co-DM User');
+    const campaign = await db.createCampaign(owner.id, 'Co-DM Harbor');
+    await db.campaigns.addCampaignMember(
+      campaign.id,
+      coDm.id,
+      'co-dm',
+      owner.id,
+    );
+    const sid = await session(
+      campaign.id,
+      owner.id,
+      'hibernating',
+      '2026-10-06T08:00:00Z',
+    );
+    await join(sid, coDm.id, null, false);
+    await prepObject(campaign.id, 'npc', 'Harbormaster');
+
+    const summary = await db.dashboard.getSummary(coDm.id);
+    expect(summary.joined).toEqual([]);
+    expect(summary.runs).toHaveLength(1);
+    expect(summary.runs[0]).toMatchObject({
+      id: campaign.id,
+      name: 'Co-DM Harbor',
+      role: 'dm',
+      campaignRole: 'co-dm',
+      capabilities: {
+        canAuthorPrep: true,
+        canRunTable: false,
+        canManageMembers: false,
+        canDelete: false,
+      },
+      prep: { npcs: 1, encounters: 0 },
+    });
+  });
+
+  it('computes nextPlannedSession, recentlyEditedSession, latestPublishedRevision, and activeRuns on owned runs (CS-INT-07)', async () => {
+    const dm = await user('Prep Owner');
+    const campaign = await db.createCampaign(dm.id, 'Planned Citadel', undefined, {
+      edition: '2014',
+      mode: 'one-shot',
+    });
+
+    const completeSessionId = randomUUID();
+    const upcomingSessionId = randomUUID();
+    const editedSessionId = randomUUID();
+    const planId = randomUUID();
+
+    // Complete session (edited most recently, should NOT be nextPlannedSession)
+    await db.pool.query(
+      `INSERT INTO campaign_objects (id, "campaignId", kind, title, "currentRevision", status, "updatedAt")
+       VALUES ($1, $2, 'session', 'Opening Prologue', 1, 'draft', '2026-10-08T12:00:00Z')`,
+      [completeSessionId, campaign.id],
+    );
+    await db.pool.query(
+      `INSERT INTO campaign_object_revisions ("objectId", revision, "schemaVersion", data, "dependencyManifest", "requestId")
+       VALUES ($1, 1, 1, $2::jsonb, '[]'::jsonb, $3)`,
+      [
+        completeSessionId,
+        JSON.stringify({
+          content: { value: { nexusStudio: { fields: { number: 1, status: 'complete' } } } },
+        }),
+        randomUUID(),
+      ],
+    );
+
+    // Upcoming non-complete session
+    await db.pool.query(
+      `INSERT INTO campaign_objects (id, "campaignId", kind, title, "currentRevision", status, "updatedAt")
+       VALUES ($1, $2, 'session', 'Sunless Vault', 1, 'draft', '2026-10-05T12:00:00Z')`,
+      [upcomingSessionId, campaign.id],
+    );
+    await db.pool.query(
+      `INSERT INTO campaign_object_revisions ("objectId", revision, "schemaVersion", data, "dependencyManifest", "requestId")
+       VALUES ($1, 1, 1, $2::jsonb, '[]'::jsonb, $3)`,
+      [
+        upcomingSessionId,
+        JSON.stringify({
+          content: {
+            value: {
+              nexusStudio: {
+                fields: { number: 2, status: 'planned', plannedDate: '2099-01-15' },
+              },
+            },
+          },
+        }),
+        randomUUID(),
+      ],
+    );
+
+    // Higher-numbered un-dated draft edited more recently than Sunless Vault
+    await db.pool.query(
+      `INSERT INTO campaign_objects (id, "campaignId", kind, title, "currentRevision", status, "updatedAt")
+       VALUES ($1, $2, 'session', 'Session 3 Draft', 1, 'draft', '2026-10-10T12:00:00Z')`,
+      [editedSessionId, campaign.id],
+    );
+    await db.pool.query(
+      `INSERT INTO campaign_object_revisions ("objectId", revision, "schemaVersion", data, "dependencyManifest", "requestId")
+       VALUES ($1, 1, 1, $2::jsonb, '[]'::jsonb, $3)`,
+      [
+        editedSessionId,
+        JSON.stringify({
+          content: { value: { nexusStudio: { fields: { number: 3, status: 'draft' } } } },
+        }),
+        randomUUID(),
+      ],
+    );
+
+    // Published session plan r4 + active run pinned at r2
+    await db.pool.query(
+      `INSERT INTO campaign_objects (id, "campaignId", kind, title, "currentRevision", status)
+       VALUES ($1, $2, 'session-plan', 'Vault Plan', 4, 'ready')`,
+      [planId, campaign.id],
+    );
+    await db.pool.query(
+      `INSERT INTO session_plan_activations ("campaignId", "sessionPlanId", "planRevision", "sessionId", "currentStepIndex", status)
+       VALUES ($1, $2, 2, 'VAULT', 3, 'active')`,
+      [campaign.id, planId],
+    );
+
+    const summary = await db.dashboard.getSummary(dm.id);
+    const entry = summary.runs.find((r) => r.id === campaign.id);
+    expect(entry).toMatchObject({
+      edition: '2014',
+      mode: 'one-shot',
+      campaignRole: 'owner',
+      capabilities: {
+        canAuthorPrep: true,
+        canRunTable: true,
+        canManageMembers: true,
+        canDelete: true,
+      },
+      prep: {
+        nextSession: 'Session 3 Draft',
+        recentlyEditedSession: { id: editedSessionId, title: 'Session 3 Draft' },
+        nextPlannedSession: {
+          id: upcomingSessionId,
+          number: 2,
+          title: 'Sunless Vault',
+        },
+        latestPublishedRevision: 4,
+        activeRuns: [
+          {
+            planId,
+            planTitle: 'Vault Plan',
+            pinnedRevision: 2,
+            roomCode: 'VAULT',
+            currentBeat: 3,
+            status: 'active',
+          },
+        ],
+      },
+    });
+  });
 });

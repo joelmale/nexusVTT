@@ -247,22 +247,33 @@ export function buildMapPreparationModel(
     })),
     locations,
     availableObjects,
-    pins: pins.map((pin) => ({
-      id: pin.id,
-      label: pin.label,
-      layerIds: pin.layerIds,
-      locationId: pin.locationId,
-      x: pin.x,
-      y: pin.y,
-      icon: pin.icon,
-      color: pin.color,
-      visibility: pin.visibility,
-      notes: pin.notes,
-      linkedObjectRefs: pin.linkedObjectRefs,
-      linkedObjects: (pin.linkedObjectIds ?? []).map((id) =>
-        resolveLinkedObject(bundle, id),
-      ),
-    })),
+    pins: pins.map((pin) => {
+      const refIds = (pin.linkedObjectRefs ?? [])
+        .filter(
+          (ref): ref is { target: string; id: string } =>
+            ref.target === 'campaign-object' &&
+            typeof ref.id === 'string' &&
+            ref.id.length > 0,
+        )
+        .map((ref) => ref.id);
+      const linkedIds = Array.from(
+        new Set([...(pin.linkedObjectIds ?? []), ...refIds]),
+      );
+      return {
+        id: pin.id,
+        label: pin.label,
+        layerIds: pin.layerIds,
+        locationId: pin.locationId,
+        x: pin.x,
+        y: pin.y,
+        icon: pin.icon,
+        color: pin.color,
+        visibility: pin.visibility,
+        notes: pin.notes,
+        linkedObjectRefs: pin.linkedObjectRefs,
+        linkedObjects: linkedIds.map((id) => resolveLinkedObject(bundle, id)),
+      };
+    }),
     selectedPinId:
       requestedPin?.id ??
       pins.find((pin) => pin.selectedByDefault)?.id ??

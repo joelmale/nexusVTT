@@ -141,6 +141,20 @@ describe('MentionTextarea', () => {
       name: 'Varis',
     }));
     expect(value()).toBe('Speak to @[Varis](ref:npc-new-123) ');
+
+    await user.type(body(), 'and buy @Rope');
+    const createItemOption = screen.getByRole('option', {
+      name: /Create Item “Rope”/i,
+    });
+    await user.click(createItemOption);
+    expect(addItem).toHaveBeenCalledWith(
+      'item',
+      expect.objectContaining({
+        name: 'Rope',
+        rarity: 'common',
+        itemType: 'adventuring_gear',
+      }),
+    );
   });
 
   it('does not offer create options when an exact match exists (CS-26)', async () => {

@@ -40,8 +40,11 @@ export interface LocationViewModel {
 }
 
 export interface MapGridConfig {
+  enabled?: boolean;
   type: 'square' | 'hex';
   size: number;
+  offsetX?: number;
+  offsetY?: number;
   snapToGrid: boolean;
 }
 

@@ -1,217 +1,134 @@
-# Repository Guidelines
+# Repository guidelines
 
-This is now a monorepo. Unless a path is explicitly described as repository
-root, the VTT paths and commands in this document are relative to `apps/vtt`.
-Run VTT npm commands from `apps/vtt` (or use the root orchestration scripts).
-Forge lives in `apps/forge`; Codex lives in `apps/codex`.
+## Scope and ownership
 
-**Shared character creation**: the D&D 5e character creation wizard is shared by
-Forge and the VTT and lives in `packages/character-creator`
-(`@nexus/character-creator`). Do not add a second creator to either app. The
-package owns the wizard UI, rules data and calculators; it owns no persistence,
-account identity or multiplayer state, and hands hosts a typed
-`CharacterCreationResult`. Its stylesheet is scoped to `.nexus-character-creator`
-— any new blanket element rule in VTT global CSS (e.g. `.theme-solid button`)
-must exclude that subtree, or it will restyle a component the VTT does not own.
-See `apps/docs/vtt/adr/0002-shared-character-creator.md`.
+Paths under `apps/`, `packages/`, and `monitoring/` are repository-relative.
+VTT source paths and commands below are relative to `apps/vtt` unless marked
+otherwise. Check the target workspace's scripts and any more specific
+`AGENTS.md` before editing. Forge and NexusCodex have their own guidance.
 
-## Project Structure & Modules
+- **Nexus VTT** (`apps/vtt`) owns canonical campaign and live game state.
+  Start at `src/main.tsx` for React, `server/index.ts` for Express and WebSockets,
+  `server/routes/` for HTTP, and `shared/types.ts` for VTT and asset server types.
+- **Campaign Studio** (`apps/campaign-studio`) is the DM preparation sidecar at
+  `/codex-dm/`. The VTT backend owns authorization, persistence, publication and
+  activation. Forge (`apps/forge`) owns reusable mechanical definitions,
+  NexusCodex (`apps/codex`) owns documents, and the asset service owns binaries.
+- **Shared character creation** lives in `packages/character-creator` for Forge
+  and VTT. Keep one wizard, rules data and calculators there. Hosts receive
+  `CharacterCreationResult` and own identity, persistence and multiplayer.
+  Exclude `.nexus-character-creator` from blanket VTT CSS selectors such as
+  `.theme-solid button`. See [ADR 0002](apps/docs/vtt/adr/0002-shared-character-creator.md).
+- **Documentation** lives in `apps/docs/`. Update the relevant product docs for
+  features, APIs and behavior changes. Document migrations for breaking changes.
 
-- **Frontend Entry**: App entry in `src/main.tsx`; UI components split into `src/components` (organized by feature or type), `src/actions` (game actions), `src/hooks` (custom React hooks), `src/stores` (Zustand state management), `src/services` (API calls and utilities), and `src/utils` (helper functions).
-- **Backend**: Runtime lives in `server/` (Express.js with WebSocket support, PostgreSQL database helpers), with build output in `dist/server`.
-- **Shared Types**: Shared types between frontend and asset server in `shared/types.ts`.
-- **Tests**: Unit tests in `tests/unit/**` (component and utility tests); integration tests in `tests/integration/**` (end-to-end flows, database interactions).
-- **Documentation**: The unified Docusaurus application and its platform, VTT, Forge, and Codex content live in `apps/docs/`, with deployment guidance in `DEPLOYMENT.md`. Scripts in `scripts/` cover asset management, smoke orchestration, and multiplayer soak testing.
-- **Configuration**: TypeScript configs (`tsconfig.json`, `tsconfig.node.json`, `tsconfig.server.json`); ESLint (`eslint.config.js`); Prettier (`.prettierrc`); Vite config (`vite.config.ts`); Docker compose files in `docker/`.
-- **Other**: Patches in `patches/`; GitHub workflows in `.github/workflows/`; Husky pre-commit hooks in `.husky/`; Docker configurations for production deployment.
+### Campaign Studio contracts
 
-## Build, Test, and Dev Commands
+Read [ADR 0006 and its addendum](apps/docs/vtt/adr/0006-campaign-studio-sidecar-boundary.md)
+before changing preparation or handoff behavior.
 
-- **Installation**: `npm install` — install dependencies (requires Node 26.5.0+, npm 11.0.0+).
-- **Development**:
-  - `npm run dev` — start Vite dev server for client (hot reload).
-  - `npm run server:dev` — start server in watch mode with tsx and dotenv.
-  - `npm run start:all` — orchestrate client + server + Postgres via Docker.
-- **Building**:
-  - `npm run build` — build client (TypeScript + Vite).
-  - `npm run build:server` — build server only.
-  - `npm run build:all` — build both client and server.
-  - `npm run preview` — preview built client.
-  - `npm run server:start` — start production server from dist.
-- **Linting & Type Checking**:
-  - `npm run lint` — run ESLint with autofix (max 100 warnings).
-  - `npm run type-check` — run TypeScript type checking.
-- **Testing**:
-  - `npm run test` — run all tests once.
-  - `npm run test:unit` — run unit tests only.
-  - `npm run test:integration` — run integration tests.
-  - `npm run test:e2e` — run the managed two-replica Playwright smoke suite.
-  - `npm run test:soak:managed -- --rooms 10 --clients-per-room 4 --duration 10m` — run the managed multi-room soak suite.
-  - `npm run test:soak:chaos -- --rooms 10 --clients-per-room 4 --duration 10m` — add backend restarts, a Redis interruption, and PostgreSQL latency.
-  - `npm run test:all` — run both unit and integration tests.
-  - `npm run test:ci` — full CI pipeline: lint + type-check + unit + integration.
-  - `npm run test:watch` — run tests in watch mode.
-  - `npm run test:coverage` — run tests with coverage report.
-  - **Running a Single Test**: `npm run test -- tests/unit/components/Example.test.tsx` (or `npx vitest run tests/unit/components/Example.test.tsx`).
-- **Database**:
-  - `npm run db:start` — start Postgres container.
-  - `npm run db:stop` — stop Postgres container.
-  - `npm run db:down` — stop and remove container.
-  - `npm run db:reset` — reset database (down with volumes + up).
-  - `npm run db:logs` — tail Postgres logs.
-  - `npm run db:shell` — open psql shell.
-- **Docker**:
-  - `npm run docker:dev` — start dev environment with Docker Compose.
-  - `npm run docker:dev:build` — build and start dev environment.
-  - `npm run docker:dev:down` — stop dev environment.
-- **Assets**:
-  - `npm run organize-assets` — organize asset files.
-  - `npm run update-assets` — update asset references.
-  - `npm run generate-default-manifest` — generate asset manifest.
-  - `npm run generate-thumbnails` — generate thumbnails.
-  - `npm run generate-assets` — generate thumbnails and manifest.
-  - `npm run optimize-images` — optimize images.
-- **Other**:
-  - `npm run analyze` — build with bundle analyzer.
+- Use campaign UUIDs for server identity. Keep the read-only demo namespace
+  separate. Parse external and persisted data from `unknown` with the Zod
+  schemas in `packages/game-contracts`.
+- Owners and co-DMs can author, publish and edit settings. Only owners manage
+  membership, delete campaigns or drive the live table. Enforce roles server-side.
+- Write with the expected revision. Preserve edits on refetch and resolve HTTP
+  409 conflicts field by field. Published plans pin referenced revisions.
+  Activation binds one immutable revision to a VTT session. Materialize mutable
+  actors and encounters only through idempotent VTT commands.
+- Respect accepted choices for in-memory campaign search, mention tokens in
+  Lexical envelopes and deferred real-time co-DM updates. Check newer decisions
+  before treating an older plan as a requirement.
 
-## Code Style & Naming
+## Development and verification
 
-- **Language**: TypeScript everywhere; `strict` mode enabled. `any` is forbidden — `@typescript-eslint/no-explicit-any` is set to `error`, not warn, so it fails the build. Type payloads, event handlers, worker proxy signatures, and props explicitly; use strict generics when extending vendor types.
-- **React**: Prefer functional components with hooks; use React 19 features.
-- **Imports**:
-  - Use absolute imports with `@/` alias for `src/` (configured in `tsconfig.json` paths).
-  - Group imports: React imports first, then third-party libraries, then local imports.
-  - Sort imports alphabetically within groups.
-  - Avoid default exports for components; use named exports.
-  - **Icons**: never destructure from the `lucide-react` root — it defeats
-    tree-shaking and slows Vite HMR. Import the direct component path instead.
-    The codebase already follows this (31 direct-path imports vs 5 legacy
-    root imports).
-  - Example:
-    ```typescript
-    import React, { useState } from 'react';
-    import Sword from 'lucide-react/dist/esm/icons/sword'; // not { Sword } from 'lucide-react'
-    import { useAuth } from '@/hooks/useAuth';
-    import { CharacterCard } from '@/components/CharacterCard';
-    ```
-- **Formatting**:
-  - Follow Prettier defaults with custom config: semicolons required, single quotes, trailing commas everywhere, print width 80, tab width 2.
-  - Auto-formatted via `npm run lint` (lint-staged on pre-commit).
-- **Types**:
-  - Define explicit types for all props, state, and return values.
-  - Use interfaces for object shapes; prefer `type` for unions/primitives.
-  - Leverage TypeScript's strict mode for better type safety.
-  - Example: `interface User { id: string; name: string; }`
-- **Naming Conventions**:
-  - Components: PascalCase (`CharacterLibrary`, `DiceRoller`).
-  - Hooks: camelCase with `use` prefix (`useCharacterCreation`).
-  - Stores: descriptive names per domain (`campaignStore`, `chatStore`).
-  - Functions/Variables: camelCase (`getUserData`, `isLoggedIn`).
-  - Files: kebab-case for components (`character-card.tsx`), camelCase for utilities (`assetManager.ts`).
-  - Constants: UPPER_SNAKE_CASE (`MAX_PLAYERS = 8`).
-  - Avoid abbreviations; use descriptive names.
-- **Error Handling**:
-  - Use try-catch blocks for async operations.
-  - Throw specific error types or messages; avoid generic errors.
-  - Log errors with appropriate levels (console.error for client, server logging).
-  - Handle errors gracefully in UI (loading states, error boundaries).
-  - Example:
-    ```typescript
-    try {
-      const data = await fetchUser(id);
-      return data;
-    } catch (error) {
-      console.error('Failed to fetch user:', error);
-      throw new Error('User fetch failed');
-    }
-    ```
+Use the Node version in `.nvmrc`, npm 11 and the root lockfile. Run `npm ci`
+from the repository root for a clean install. Use root workspace scripts for
+cross-package work. Build shared dependencies before diagnosing missing exports.
 
-````
-- **Styling** (see ADR-0006, accepted 2026-07-02):
-  - Net-new components use **CSS Modules** (`Component.module.css`) consuming
-    `var(--token)` values from `src/styles/design-tokens.css`. There is no
-    Tailwind migration — do not introduce Tailwind utilities in new code.
-  - Never hardcode colors. `design-tokens.css` is the only source of token
-    values; do not copy hex values into docs or components, where they rot.
-  - The single z-index scale lives in `src/utils/z-scale.ts`, mirrored as CSS
-    variables in `design-tokens.css`.
-  - Use glassmorphism with existing CSS variables (e.g., `--glass-bg`, `--glass-border`).
-- **Zustand Stores**:
-  - One store per domain (`src/stores/`); colocate related utilities.
-  - Use immer for immutable updates.
-- **Backend**:
-  - Use Express with middleware (helmet, cors, compression).
-  - WebSocket for real-time features.
-  - PostgreSQL with pg library; use prepared statements.
-- **Security**:
-  - Validate inputs; use Helmet for security headers.
-  - Store secrets in env vars; never commit credentials.
-  - Use JWT for auth; validate tokens on each request.
-- **Performance**:
-  - Lazy load components/routes.
-  - Optimize images/assets.
-  - Use React.memo for expensive components.
-  - Avoid unnecessary re-renders.
-- **Advanced Patterns**:
-  - Implement hybrid state management with IndexedDB persistence.
-  - Use optimistic updates for better UX.
-  - Implement conflict resolution strategies.
-  - Use lazy loading for heavy 3D dependencies.
-  - Implement service workers for PWA functionality.
+| Task | Command from repository root |
+| --- | --- |
+| Build Studio dependencies | `npm run build:workspace-deps -- --workspace @nexus/campaign-studio` |
+| Start Studio | `npm run dev --workspace @nexus/campaign-studio` |
+| Check Studio | `npm run lint --workspace @nexus/campaign-studio`, `npm test --workspace @nexus/campaign-studio`, `npm run build --workspace @nexus/campaign-studio` |
+| Test Studio authoring through VTT | `npm run test:e2e --workspace nexus-vtt -- studio-authoring` |
+| Check workspace integration | `npm run ci:preflight`, `npm run type-check` |
 
-## Testing Guidelines
+For signed-in authoring start the VTT backend. See the
+[Studio README](apps/campaign-studio/README.md) for proxy settings and routes.
 
-- **Framework**: Vitest with Testing Library for React components.
-- **Structure**: Unit tests in `tests/unit/**`; integration in `tests/integration/**`.
-- **Naming**: Test files as `<Component>.test.tsx`; describe blocks as "Component behavior".
-- **Writing Tests**:
-  - Focus on realistic user interactions (clicks, inputs).
-  - Mock external dependencies (API calls, stores, WebSocket, IndexedDB).
-  - Use `screen` for queries; prefer `getByRole` over `getByTestId`.
-  - Test happy paths and error cases.
-  - Use `waitFor` for async operations.
-  - Test accessibility with `getByRole`.
-  - Example:
+| Task | Command from `apps/vtt` |
+| --- | --- |
+| Start client, backend or full stack | `npm run dev`, `npm run server:dev` or `npm run start:all` |
+| Manage local PostgreSQL | `npm run db:start`, `npm run db:logs`, `npm run db:shell`, `npm run db:stop` |
+| Build client and server | `npm run build:all` |
+| Check lint and types | `npm run lint`, `npm run type-check` |
+| Run one test file | `npm test -- tests/unit/components/Example.test.tsx` (substitute a real path) |
+| Check suites and coverage | `npm run test:unit`, `npm run test:integration`, `npm run test:coverage` |
+| Run pre-PR checks | `npm run test:ci` |
+| Run managed two-replica smoke tests | `npm run test:e2e` |
+| Exercise multiplayer | `npm run test:soak:managed -- --rooms 10 --clients-per-room 4 --duration 10m` |
+| Profile bundles or generate assets | `npm run analyze`, `npm run generate-assets` |
 
-    ```typescript
-    import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-    import { CharacterCard } from '@/components/CharacterCard';
+- Lint allows zero warnings. Run formatting separately. VTT `test:ci` covers
+  lint, types, cycles, unit, asset service and integration tests. Use Docker
+  for integration and managed multiplayer tests. `db:reset` removes volumes.
+- Add unit tests for new features and regression tests for fixes. Add integration
+  tests for API and database changes. Start with focused checks, then run the
+  affected suites. Report failures and checks you couldn't run.
+- Use Vitest and Testing Library. Follow adjacent `*.test.ts(x)` placement or
+  use `tests/unit/` and `tests/integration/`. Exercise realistic interactions,
+  errors and recovery. Prefer role and accessible-name queries. Use `vi` mocks,
+  jsdom and fake-indexeddb where appropriate. See `tests/setup.ts`.
+- Keep coverage targets in `coverage-targets.json` and `vitest.config.ts`.
+  Never lower thresholds to hide regressions.
+- Branch from main for features. Use draft PRs for work in progress, run
+  applicable CI before review and require passing checks before merge. Prefer
+  squash merges. Follow SemVer and the automated release and changelog process.
 
-    test('displays character name and handles clicks', async () => {
-      render(<CharacterCard name="Gandalf" onClick={jest.fn()} />);
-      expect(screen.getByText('Gandalf')).toBeInTheDocument();
+## Implementation conventions
 
-      fireEvent.click(screen.getByText('Gandalf'));
-      await waitFor(() => {
-        expect(screen.getByRole('dialog')).toBeInTheDocument();
-      });
-    });
-    ```
+- Use strict TypeScript. No explicit `any`. Type props, state, payloads, event
+  handlers, worker proxies and returns. Prefer interfaces for objects, type
+  aliases for unions and primitives, and typed generics for vendor extensions.
+- Use named React function components and hooks. Group React, third-party and
+  local imports in that order, alphabetized within groups. Use `@/` for VTT
+  `src/`. Import icons directly, e.g. `lucide-react/dist/esm/icons/sword`.
+  Avoid root Lucide imports to preserve tree shaking and fast HMR.
+- Use PascalCase components, `use`-prefixed hooks, camelCase functions and
+  utilities, kebab-case component files and UPPER_SNAKE_CASE constants. Follow
+  root Prettier settings (80 columns, two spaces, single quotes, semicolons,
+  trailing commas).
+- Keep one Zustand store per domain in `src/stores/` with Immer updates.
+  Separate actions, hooks, services and utilities. Handle async failures with
+  specific errors, appropriate logging, loading states and recoverable UI.
+- New VTT components use CSS Modules and `var(--token)` from
+  `src/styles/design-tokens.css`. Reuse glass variables. No new Tailwind
+  utilities, hardcoded colors or copied hex values in docs. Keep the single
+  z-index scale in `src/utils/z-scale.ts` mirrored in the CSS tokens.
+- Keep labels attached to moving entities in the canvas positioning loop,
+  including health bars and combat text. Avoid DOM overlays for those labels.
+  Prefer native HTML popovers for ordinary menus, dropdowns and static toolbars.
+- Lazy-load routes, 3D libraries and PDF viewers. Profile expensive renders
+  before memoizing. Optimize images and keep Vite chunking and PWA caching in
+  `vite.config.ts`. Use `src/services/assetFavorites.ts` and `tokenAssets.ts`
+  for asset preferences and token assets.
+- Keep blocking work off the React thread. Use the Comlink path from
+  `src/services/storageWorkerClient.ts` to `src/workers/storageWorker.ts` for
+  IndexedDB with `src/services/indexedDBAdapter.ts`. Offload map parsing,
+  geometry generation and other long-running algorithms to workers.
+- Validate inputs and authorization on the server. Use Express middleware
+  for Helmet, CORS and compression, pooled parameterized PostgreSQL queries,
+  HTTPS and encryption for sensitive data. Keep secrets in the environment
+  and out of logs and Git. Validate JWTs on each applicable request. Keep
+  Google and Discord OAuth in `server/auth.ts` and sessions in PostgreSQL via
+  `connect-pg-simple`.
 
-- **Coverage**: Aim for high coverage; run `npm run test:coverage`.
-- **CI**: Run `npm run test:ci` before PRs (includes lint, types, tests).
-- **Running Tests**:
-  - All tests: `npm run test`
-  - Unit tests: `npm run test:unit`
-  - Integration tests: `npm run test:integration`
-  - Watch mode: `npm run test:watch`
-  - Single file: `npm run test -- tests/unit/components/Example.test.tsx`
-- **Test Setup**:
-  - Use `tests/setup.ts` for global test configuration.
-  - Mock WebSocket, IndexedDB, and other external dependencies.
-  - Use `fake-indexeddb` for IndexedDB testing.
-  - Mock service workers for PWA testing.
-  - Use `jsdom` environment for browser APIs.
+## VTT durability and multiplayer
 
-## Advanced Patterns
-
-- **Hybrid State Management**: Implement local-first IndexedDB persistence with real-time multiplayer synchronization. Use `src/services/indexedDBAdapter.ts` for the IndexedDB layer and `src/services/gameStateProjection.ts` for the canonical snapshot sent to the server.
-- **Optimistic Updates**: Improve UX by applying changes immediately while syncing with server. Optimistic actions and their confirm/rollback bookkeeping live in `src/stores/gameStore.ts`.
-- **Conflict Resolution**: Implement strategies for handling concurrent edits. Use `src/types/hybrid.ts` for conflict resolution types.
-- **Lazy Loading**: Optimize performance by lazy loading heavy dependencies like 3D libraries and PDF viewers.
-- **Service Workers**: Implement PWA functionality with caching strategies for offline use. Configure in `vite.config.ts` with VitePWA plugin.
-
-### Durable Game-State Contract
+Use `src/services/gameStateProjection.ts` for canonical snapshots,
+`src/stores/gameStore.ts` for optimistic confirmation and rollback, and
+`src/types/hybrid.ts` for conflicts.
 
 - PostgreSQL is the serialization and durability boundary for canonical game
   state. Never send `game-state-ack`, mutate the authoritative room projection,
@@ -231,238 +148,159 @@ See `apps/docs/vtt/adr/0002-shared-character-creator.md`.
   ordered event journal.
 - Changes to this path require repository transaction tests and the managed
   Playwright `SIGKILL`-after-ACK recovery scenario.
-- **Asset Management**: Use sophisticated asset system with generators and themes. Manage through `src/services/assetFavorites.ts` and `src/services/tokenAssets.ts`.
-- **OAuth Integration**: Implement Google and Discord OAuth flows. Configure in `server/auth.ts` and environment variables.
-- **WebSocket Communication**: Real-time multiplayer features with WebSocket. Handle in `src/services/storageWorkerClient.ts` and server-side WebSocket handlers.
-- **Durability Boundary**: PostgreSQL owns canonical state, ordered events, and entity-version compare-and-swap. Never ACK durable state or an event before its transaction commits. Redis is fanout/presence only.
-- **Entity Conflicts**: Versioned token/prop acceptance must use `room_entity_versions` in the same transaction as `room_events`; an in-memory `Map` is not authoritative across replicas.
-- **Reliability Gate**: Realtime changes must keep `npm run test:e2e` and the conflict-enabled managed soak green. Inspect `/api/metrics/multiplayer` and `/metrics` when changing persistence or reconnect behavior.
-- **IndexedDB Persistence**: Local-first data storage with IndexedDB. Use `src/services/indexedDBAdapter.ts` for storage operations.
-- **Performance Optimization**: Implement code splitting, lazy loading, and bundle analysis. Configure in `vite.config.ts` with manual chunks and rollup plugins.
+- Commit ordered events before acknowledging or publishing them. Accept
+  versioned token and prop edits using `room_entity_versions` in the same
+  transaction as `room_events`. An in-memory map cannot arbitrate replicas.
+- Realtime changes must pass managed Playwright and the conflict-enabled
+  managed soak. Inspect `/api/metrics/multiplayer` and `/metrics` for persistence
+  or reconnect changes. Use `test:soak:chaos` for restart, Redis interruption
+  and PostgreSQL latency scenarios in an isolated test environment.
 
-## Configuration Files
+## Deployment and recovery
 
-- **Vite Config**: `vite.config.ts` - Main build configuration with PWA, aliases, and optimization.
-- **TypeScript Configs**:
-  - `tsconfig.json` - Frontend TypeScript configuration
-  - `tsconfig.server.json` - Server-side TypeScript configuration
-  - `tsconfig.node.json` - Node.js specific configuration
-- **ESLint Config**: `eslint.config.js` - Linting rules with TypeScript support
-- **Prettier Config**: `.prettierrc` - Code formatting rules
-- **Vitest Config**: `vitest.config.ts` - Testing framework configuration with coverage thresholds
-- **Docker Compose**: `docker/docker-compose.yml` - Production deployment configuration
-- **Docker Dev**: `docker/docker-compose.dev.yml` - Development environment setup
-- **Docker Test**: `docker/docker-compose.test.yml` - Integration testing environment
-- **Environment**: `.env` - Environment variables for development and production
+- Follow [the deployment guide](DEPLOYMENT.md) and the target stack's Docker
+  configuration. Check persistent storage and NFS mounts. Probe `/health` for
+  the frontend and `/api/system/health` for database and coordinator readiness.
+- Before updating backend replicas, apply `2026-01-05-add-campaign-roomcode.sql`
+  followed by the three `2026-07-19` migrations in event journal, durable game
+  state, entity versions order. See `server/schema.sql` and `server/migrations/`.
+- Prometheus configuration lives in `monitoring/`. Follow the
+  [multiplayer runbook](apps/docs/vtt/operations/multiplayer-observability.md)
+  for soak tests and service objectives.
+- For Dockhand `nexus-vtt2`, follow the [NexusCodex homelab runbook](apps/docs/codex/operations/nexuscodex-homelab.md)
+  for OAuth recovery, service names, validation and file transfer limitations.
+  Keep `doc-api` private while `AUTH_DISABLED=true`. Never replace the raw stack
+  `.env` without first merging its returned `content`.
 
-## Database & Server Setup
+## Multidisciplinary product reviews
 
-- **PostgreSQL**: Use PostgreSQL 16+ for data persistence. Configure in Docker compose files.
-- **Redis**: Use Redis for pub/sub, expiring presence, and host leases. Express sessions remain in PostgreSQL.
-- **Schema**: Database schema in `server/schema.sql` with migrations in `server/migrations/`.
-- **Server**: Express.js backend with WebSocket support in `server/index.ts`.
-- **Authentication**: OAuth2 authentication with Google and Discord providers.
-- **API Routes**: RESTful API endpoints in `server/routes/` directory.
-- **WebSocket Handlers**: Real-time communication in server WebSocket implementation.
+Use this team for a requested full product review or orchestrated audit of
+Campaign Studio. For another Nexus product, adapt the workflows and ownership
+rules to that workspace. For focused reviews, select relevant disciplines.
+Routine implementation, debugging and ordinary diff reviews do not trigger
+the full team. Keep audits read-only except for requested review artifacts.
+Do not implement recommendations unless the user asks.
 
-## Asset Management
+### Lead orchestrator — principal product engineer
 
-- **Asset Types**: Maps, tokens, props, dice themes, and generator assets.
-- **Asset Organization**: Static assets in `public/`, processed assets in `static-assets/`.
-- **Asset Generation**: Scripts for generating thumbnails and manifests.
-- **Asset Themes**: Configurable themes for dice and other visual elements.
-- **Asset Search**: Search and categorization functionality.
-- **Asset Favorites**: User-specific favorite assets management.
+1. **Set the baseline.** Record revision, working-tree changes, target audience,
+   scope and environment. Map routes, editors, APIs, persistence, integrations
+   and tests. Read current ADRs and workspace guidance. Keep historical audit
+   conclusions out of the initial specialist briefs to limit anchoring.
+2. **Delegate independently.** Spawn separate specialist subagents for roles
+   1–12 in waves within available concurrency. Give each the same baseline,
+   a bounded question, relevant paths, workflows and evidence requirements.
+   Reserve role 13 for a fresh challenge pass. If delegation is unavailable,
+   disclose that and perform separate passes. Only the lead may use the local
+   advisory worker. Serialize requests and verify output independently.
+3. **Coordinate evidence.** Own setup, shared browser access, fixtures, test
+   runs and final edits. Assign isolated sessions or share labeled captures.
+   Track workflow, role, environment, evidence and gaps in a coverage matrix.
+   Use disposable local data. Never modify real campaigns or production.
+4. **Verify and reconcile.** Reproduce consequential findings where possible.
+   Merge duplicates by cause, retain distinct user impacts and resolve disputes
+   with evidence. Compare current results with the sidecar plan, completeness
+   audit and remediation plan in `apps/docs/platform/integrations/`. Mark prior
+   IDs resolved, partial, open, superseded, deferred, incorrect or unverified.
+5. **Decide.** Send the draft findings and evidence to role 13. Record how
+   challenges changed priorities, what should stay unchanged and what remains
+   uncertain. The lead owns final judgments and the consolidated report.
 
-## Testing Infrastructure
+### Specialist assignments
 
-- **Unit Tests**: Component and utility tests in `tests/unit/`.
-- **Integration Tests**: End-to-end flows in `tests/integration/`.
-- **Test Setup**: Global test configuration in `tests/setup.ts`.
-- **Mocking**: Comprehensive mocking for WebSocket, IndexedDB, and external dependencies.
-- **Coverage**: Code coverage reporting with V8 provider and multiple formats.
-- **CI Pipeline**: Automated testing in GitHub Actions workflows.
-- **Test Data**: Mock data and fixtures for consistent testing.
+Each specialist returns strengths worth preserving, material findings, the
+smallest effective improvement, a way to verify it and gaps in coverage.
+Include a handoff when another discipline needs to validate a claim.
 
-## Development Workflow
+1. **Product manager.** Define the first useful outcome for a new DM and the
+   recurring value for a returning one. Trace onboarding through a playable
+   session. Classify capabilities as working, partial, demo-only, placeholder,
+   absent, deferred or unverified. Recommend what to keep, simplify, remove
+   or add, with a user outcome and success measure for each priority.
+2. **Veteran dungeon master.** Walk through both meticulous planning and
+   improvisation. Prepare tonight's game in 15 minutes, capture an unexpected
+   NPC mid-session, reveal a handout without private notes and record fallout.
+   Identify duplicate entry, interruptions and information needed at the table.
+   Return a shorter preparation and live-play sequence.
+3. **UX researcher.** Follow first-time and returning users through creation,
+   linking, editing, cancellation and recovery. Record observed steps, context
+   switches, ambiguous labels, lost work and unclear feedback. Contrast the
+   current and proposed task flows. Label heuristic judgments separately from
+   findings based on actual user observations.
+4. **UI and visual designer.** Inspect dashboard, lists, editors, maps and
+   dialogs at desktop and narrow widths. Check hierarchy, typography, density,
+   alignment, tokens, states and fantasy styling against legibility. Cite
+   route and viewport for each visual finding. Propose specific layout or
+   component changes and show how they preserve the product identity.
+5. **Accessibility specialist.** Check keyboard-only completion, focus return,
+   accessible names, errors, contrast, reflow, motion, targets and alternatives
+   to map interactions. Combine manual checks with available automation.
+   Map confirmed issues to WCAG 2.2 AA criteria and provide retest steps.
+   Identify assistive technology combinations still needing verification.
+6. **Frontend architect.** Trace an edit from component through state, request,
+   cache or refetch and recovery. Check stale renders, draft ownership, typed
+   boundaries, duplication, lazy loading and shared components. Identify the
+   smallest maintainable change and the regression test that protects it.
+7. **Backend and data architect.** Trace one authored object through validation,
+   revision checks, publication, activation and live commands. Check broken
+   references, concurrency, retries, imports and recovery against the ownership
+   and durability rules above. Return a data-flow summary and the invariants
+   each proposed change must preserve.
+8. **Performance engineer.** Measure startup, search, large lists, editing and
+   map loading. Use synthetic campaigns of 50, 500, 5,000 and 20,000 objects
+   where practical. Record environment, sample size, timings, network and
+   memory evidence. Separate projections from measurements and propose
+   budgets and repeatable checks for demonstrated bottlenecks.
+9. **Security and privacy engineer.** Compare intended owner, co-DM and player
+   permissions with documented controls and existing defensive tests. Trace
+   private notes, shared content, logs, exports and backups. Return a role and
+   data visibility matrix with control and regression-test recommendations.
+   Keep the review defensive and omit secrets and personal data from evidence.
+10. **QA and reliability engineer.** Map critical journeys to unit, integration
+    and browser coverage. Check save/reload, stale revisions, interrupted
+    requests, missing dependencies, backup round trips and recovery after
+    activation. Distinguish missing tests from observed failures. Return
+    minimal reproductions and a risk-ranked regression suite.
+11. **Information architect.** Trace NPCs, factions, locations, quests, secrets
+    and session history through search, filters, mentions and backlinks. Try to
+    recover an unresolved plot after three months away and follow a renamed
+    or archived reference. Recommend taxonomy, navigation and retrieval
+    changes with concrete example queries.
+12. **Competitive product analyst.** Compare relevant workflows in tools such
+    as Kanka, LegendKeeper, World Anvil, Obsidian and Foundry VTT. Use current
+    public sources, cite dates and separate documented behavior from marketing.
+    Return useful conventions, gaps and opportunities unique to Nexus. Explain
+    which features would add complexity without enough benefit.
+13. **Independent challenge reviewer.** Review the consolidated draft after
+    the other passes. Check high-priority claims against primary evidence,
+    seek counterexamples and flag stale assumptions, duplicate causes,
+    inflated severity and costly proposals. Consider simpler alternatives
+    and strengths at risk. Return accept, revise, reject or defer decisions
+    with reasons and unresolved dissent for the lead.
 
-- **Local Development**: Use `npm run start:all` for full stack development.
-- **Frontend Development**: Use `npm run dev` for hot module replacement.
-- **Backend Development**: Use `npm run server:dev` for server-side development.
-- **Database Management**: Use Docker Compose for PostgreSQL management.
-- **Asset Processing**: Use scripts for asset organization and optimization.
-- **Testing**: Use `npm run test:ci` for complete CI pipeline validation.
-- **Building**: Use `npm run build:all` for production builds.
+### Review evidence and delivery
 
-## Deployment & Production
-
-- **Docker**: Production deployment with a single Docker server.
-- **NFS Storage**: Persistent storage using NFS shares for data durability.
-- **Health Checks**: `/health` is the frontend nginx probe; use
-  `/api/system/health` for backend database and realtime-coordinator readiness.
-- **Required Migrations**: Before updating backend replicas, apply
-  `2026-01-05-add-campaign-roomcode.sql`, then the three `2026-07-19`
-  durability migrations in event-journal, game-state, entity-version order.
-- **Load Balancing**: Multiple replicas with VIP endpoint mode.
-- **Environment Variables**: Secure configuration management.
-- **Security**: HTTPS enforcement, CORS configuration, and security headers.
-- **Monitoring**: Container monitoring and logging setup.
-- **Multiplayer Observability**: Prometheus rules/configuration live in `monitoring/`; SLO and soak operations are documented in `apps/docs/vtt/operations/multiplayer-observability.md`.
-- **NexusCodex Homelab**: The Dockhand `nexus-vtt2` stack deployment, service
-  names, validation commands, OAuth recovery requirement, and browser
-  file-transfer limitation are documented in
-  `apps/docs/codex/operations/nexuscodex-homelab.md`. Keep `doc-api` private while
-  `AUTH_DISABLED=true`, and never replace the stack's raw `.env` without first
-  merging its returned `content`.
-
-## Security & Best Practices
-
-- **Input Validation**: Validate all user inputs server-side.
-- **Authentication**: JWT-based authentication with OAuth providers.
-- **Authorization**: Role-based permissions with fine-grained access control.
-- **Data Protection**: Encrypt sensitive data and use secure connections.
-- **Session Management**: Secure session handling with PostgreSQL storage via `connect-pg-simple`.
-- **Dependency Security**: Regular security scanning and dependency updates.
-- **Environment Security**: Never commit secrets or credentials to repository.
-- **CORS Configuration**: Proper cross-origin resource sharing setup.
-- **Helmet Security**: Security headers with Express Helmet middleware.
-
-## Performance Optimization
-
-- **Bundle Analysis**: Use bundle analyzer to identify optimization opportunities.
-- **Code Splitting**: Implement dynamic imports for better loading performance.
-- **Image Optimization**: Optimize images for web delivery with appropriate formats.
-- **Caching Strategies**: Implement service worker caching for offline functionality.
-- **Database Optimization**: Use prepared statements and connection pooling.
-- **API Optimization**: Implement efficient data fetching and pagination.
-- **Frontend Optimization**: Use React.memo, lazy loading, and performance profiling.
-- **Asset Optimization**: Optimize static assets for faster loading times.
-- **Web Worker Offloading**: Heavy or blocking work must not run on the main
-  React thread. Storage/IndexedDB operations go through the Comlink-wrapped
-  worker in `src/services/storageWorkerClient.ts` → `src/workers/storageWorker.ts`.
-  Route new long-running algorithms (map parsing, noise loops, geometry
-  generation) off-thread the same way rather than adding main-thread work.
-- **Canvas Boundary Rule**: Do not use top-layer popovers or DOM overlays for
-  elements anchored to entities moving inside the scene canvas (token health
-  bars, floating combat text). Keep canvas-anchored labels synchronous with the
-  canvas positioning loop to avoid rendering jitter. See the layer stack in
-  ADR-0005.
-- **Native Overlays**: For ordinary dropdowns, context menus, and static
-  toolbars, prefer the native HTML Popover API (`popover="auto"` /
-  `popovertarget`) over hand-rolled state and window event listeners.
-
-## Troubleshooting & Debugging
-
-- **Development Server**: Check port conflicts and use `npm run start:all`.
-- **Database Issues**: Verify Docker is running and PostgreSQL is accessible.
-- **Build Errors**: Check TypeScript configuration and dependency versions.
-- **Testing Issues**: Verify test setup and mock configurations.
-- **Performance Issues**: Use browser dev tools and bundle analyzer.
-- **Authentication Issues**: Check OAuth provider configurations and environment variables.
-- **WebSocket Issues**: Verify server connectivity and message handling.
-- **Asset Issues**: Check asset generation scripts and file permissions.
-
-## Contributing Guidelines
-
-- **Feature Development**: Create feature branches from main branch.
-- **Testing**: Include comprehensive tests for all new features.
-- **Documentation**: Update documentation for API changes and new features.
-- **Breaking Changes**: Communicate breaking changes with migration guides.
-- **Performance**: Consider performance implications of new features.
-- **Security**: Follow security best practices for all contributions.
-- **Compatibility**: Ensure cross-browser and cross-device compatibility.
-
-## Version Management
-
-- **Semantic Versioning**: Follow SemVer for version numbering.
-- **Changelog**: Maintain detailed changelog for all releases.
-- **Release Process**: Automated release process with GitHub Actions.
-- **Dependency Updates**: Regular dependency updates with security scanning.
-- **Migration Guides**: Provide migration guides for major version updates.
-- **Backwards Compatibility**: Maintain backwards compatibility where possible.
-- **Deprecation Policy**: Clear deprecation policy with migration timelines.
-
-## Tools & Utilities
-
-- **Development Tools**: Use browser dev tools, VS Code extensions, and debugging tools.
-- **Asset Tools**: Use asset generation and optimization scripts.
-- **Database Tools**: Use PostgreSQL CLI tools and database management utilities.
-- **Testing Tools**: Use Vitest, Testing Library, and coverage reporting tools.
-- **Build Tools**: Use Vite, TypeScript, and bundling tools.
-- **Docker Tools**: Use Docker CLI and Docker Compose for container management.
-- **Git Tools**: Use Git CLI and GitHub for version control.
-- **Performance Tools**: Use bundle analyzer, Lighthouse, and performance profiling tools.
-
-## Common Issues & Solutions
-
-- **Port Conflicts**: Use `npm run start:all` for automatic port resolution.
-- **Database Connection**: Verify Docker is running and PostgreSQL is accessible.
-- **Build Failures**: Check TypeScript configuration and dependency versions.
-- **Test Failures**: Verify test setup and mock configurations.
-- **Authentication Errors**: Check OAuth provider configurations and environment variables.
-- **WebSocket Disconnections**: Verify server connectivity and network configuration.
-- **Asset Loading Issues**: Check asset generation scripts and file permissions.
-- **Performance Problems**: Use profiling tools to identify bottlenecks.
-
-## Future Enhancements
-
-- **Real-time Collaboration**: Enhanced real-time multiplayer features.
-- **Advanced Analytics**: User behavior and performance analytics.
-- **Mobile App**: Native mobile applications for iOS and Android.
-- **Advanced AI**: AI-powered game master assistance and content generation.
-- **Virtual Reality**: VR support for immersive gaming experiences.
-- **Cloud Integration**: Cloud storage and synchronization services.
-- **Plugin System**: Extensible plugin architecture for custom features.
-- **Advanced Security**: Enhanced security features and compliance certifications.
-- **CI/CD**:
-  - All PRs must pass lint, type-check, and tests.
-  - Coverage thresholds: 20% lines, 18% functions, 16% branches, 20% statements.
-  - Integration tests run with Docker Compose.
-  - Security scans run in CI pipeline.
-- **Documentation**: Update relevant docs when changing APIs or behavior.
-- **Testing Requirements**: All new features must include unit tests; integration tests required for database/API changes.
-- **Code Review Process**:
-  - Use draft PRs for work-in-progress changes
-  - Squash and merge preferred for clean commit history
-  - Automated checks must pass before merge
-- **Release Process**:
-  - Automated releases triggered by GitHub Actions
-  - Version bumping handled by semantic-release
-  - Changelog automatically generated from commit messages
-  - Release artifacts include Docker images and npm packages
-- **Environment Management**:
-  - Development: Local Docker Compose setup
-  - Staging: Separate single Docker server
-  - Production: Production single Docker server with NFS storage
-  - Environment variables managed through Docker Compose or env files
-- **Documentation**: Update relevant docs when changing APIs or behavior.
-- **Testing Requirements**: All new features must include unit tests; integration tests required for database/API changes.
-- **Code Review Process**:
-  - Use draft PRs for work-in-progress changes
-  - Squash and merge preferred for clean commit history
-  - Automated checks must pass before merge
-- **Release Process**:
-  - Automated releases triggered by GitHub Actions
-  - Version bumping handled by semantic-release
-  - Changelog automatically generated from commit messages
-  - Release artifacts include Docker images and npm packages
-- **Environment Management**:
-  - Development: Local Docker Compose setup
-  - Staging: Separate single Docker server
-  - Production: Production single Docker server with NFS storage
-  - Environment variables managed through Docker Compose or env files
-- **Code Review Process**:
-  - Use draft PRs for work-in-progress changes
-  - Squash and merge preferred for clean commit history
-  - Automated checks must pass before merge
-- **Release Process**:
-  - Automated releases triggered by GitHub Actions
-  - Version bumping handled by semantic-release
-  - Changelog automatically generated from commit messages
-  - Release artifacts include Docker images and npm packages
-- **Environment Management**:
-  - Development: Local Docker Compose setup
-  - Staging: Separate single Docker server
-  - Production: Production single Docker server with NFS storage
-  - Environment variables managed through Docker Compose or env files
-````
+- Evaluate **capture, connect, retrieve, prepare and execute**. Follow a new
+  campaign through linked content, map and encounter prep, publication,
+  activation, player sharing and post-session updates. Include co-DM conflicts,
+  broken references, large campaigns and backup restoration.
+- Start at `http://localhost:3003/codex-dm/demo/ashes-of-veyra/`. Verify writes
+  separately with signed-in local fixtures. Inspect representative desktop,
+  tablet and phone widths, empty and populated screens, loading, saving,
+  restricted access and recovery. Report blocked paths and untested states.
+- Give each finding a stable ID such as `CS-REV-001`. Include workflow, user
+  impact, expected and observed behavior, evidence location, confidence,
+  likely cause, recommendation, effort, dependencies and acceptance test.
+  Distinguish runtime observations, executed tests, source inspection,
+  documentation, research and judgment. Never invent measurements or infer
+  usability from source alone.
+- Rank severity independently of cost. Reserve P0 for confirmed critical loss
+  or blocked essential work without a workaround. Use P1 for major obstacles,
+  P2 for recurring friction, P3 for polish and P4 for opportunities. Explain
+  reach, frequency, uncertainty and tradeoffs. Avoid finding quotas.
+- Deliver an executive summary, evidence-backed discipline scorecard, coverage
+  gaps, consolidated findings and sequenced roadmap. Mark unassessed areas.
+  Separate urgent fixes, quick wins, workflow changes, engineering foundations
+  and strategic opportunities. Identify dependencies, parallel work and tests.
+  If repository reports are requested, use `apps/docs/platform/reviews/campaign-studio/`
+  for Studio, link evidence once and verify the final diff and references.

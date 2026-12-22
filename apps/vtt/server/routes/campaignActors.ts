@@ -44,6 +44,7 @@ async function broadcastRevealHandout(
   command: ReturnType<typeof domainCommandSchema.parse>,
   duplicate: boolean | undefined,
   resolveHandoutUrl: HandoutUrlResolver,
+  db?: Pick<DatabaseService, 'campaigns'>,
   publicText?: string,
 ): Promise<void> {
   if (
@@ -55,11 +56,32 @@ async function broadcastRevealHandout(
     return;
   }
 
+  let candidateUserIds: string[] = [];
+  if (db?.campaigns?.listCampaignMembers) {
+    try {
+      const members = await db.campaigns.listCampaignMembers(
+        command.campaignId,
+      );
+      candidateUserIds = members
+        .map((member) => member.userId)
+        .filter((id) => id !== command.issuerUserId);
+    } catch {
+      candidateUserIds = [];
+    }
+  }
+
   // Simple Player Mode shows the handout image; full mode keeps the toast.
-  const url = await resolveHandoutUrl(
-    command.issuerUserId,
-    command.payload.assetRef.assetId,
-  );
+  const url =
+    candidateUserIds.length > 0
+      ? await resolveHandoutUrl(
+          command.issuerUserId,
+          command.payload.assetRef.assetId,
+          candidateUserIds,
+        )
+      : await resolveHandoutUrl(
+          command.issuerUserId,
+          command.payload.assetRef.assetId,
+        );
 
   getSocketManager().broadcastToRoom(roomId, {
     type: 'event',
@@ -71,8 +93,7 @@ async function broadcastRevealHandout(
       stepId: command.payload.stepId,
       title: command.payload.title,
       ...(url ? { url } : {}),
-      // Text belongs to the pinned player step, even when a co-DM owns the file.
-      ...(publicText && (!url || /\.txt$/i.test(url)) ? { publicText } : {}),
+      ...(publicText ? { publicText } : {}),
     },
     timestamp: Date.now(),
   });
@@ -104,15 +125,18 @@ export function registerCampaignActorRoutes(
           )
         : null);
     const step = active?.plan.steps.find((item) => item.id === payload.stepId);
+    const publicText =
+      step?.type === 'share-handout' ? step.publicText?.trim() : undefined;
     if (
       step?.type !== 'share-handout' ||
       step.visibility !== 'players' ||
-      !step.publicText?.trim() ||
+      !publicText ||
       step.assetRef.assetId !== payload.assetRef.assetId ||
       step.title !== payload.title
-    )
+    ) {
       return null;
-    return { publicText: step.publicText };
+    }
+    return { publicText };
   }
 
   async function authorize(
@@ -144,23 +168,29 @@ export function registerCampaignActorRoutes(
       return null;
     }
     const isDm = campaign.dmId === principalId;
+    const access =
+      !isDm && db.campaigns?.getCampaignAccess
+        ? await db.campaigns.getCampaignAccess(campaignId, principalId)
+        : null;
+    const isCoDm = access?.role === 'co-dm';
     if (
       !isDm &&
+      !isCoDm &&
       !(await db.isUserAuthorizedForCampaign(principalId, campaignId))
     ) {
       res.status(403).json({ error: 'Campaign access required.' });
       return null;
     }
-    return { principalId, isDm, campaign };
+    return { principalId, isDm, isCoDm, campaign };
   }
   app.get('/api/campaigns/:campaignId/encounters/:runId', async (req, res) => {
     try {
       const campaignId = req.params.campaignId;
       const access = await authorize(req, res, campaignId);
       if (!access) return;
-      if (!access.isDm)
+      if (!access.isDm && !access.isCoDm)
         return res.status(403).json({
-          error: 'Only the campaign DM can inspect a prepared encounter.',
+          error: 'Only campaign DMs can inspect a prepared encounter.',
         });
       const run = await db.encounterRuns.getRunById(req.params.runId);
       if (!run || run.campaignId !== campaignId)
@@ -330,6 +360,7 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        db,
         reviewed.publicText,
       );
 
@@ -408,6 +439,7 @@ export function registerCampaignActorRoutes(
         command,
         duplicate,
         resolveHandoutUrl,
+        db,
         reviewed.publicText,
       );
 

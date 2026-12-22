@@ -219,5 +219,13 @@ describe('entity index', () => {
     expect(npcBacklinkIds).toContain('inbox-dockside-rumor');
     expect(npcBacklinkIds).toContain('monster-ash-horror');
     expect(npcBacklinkIds).toContain('item-lighthouse-key');
+
+    const firstPc = bundle.campaign.playerCharacters[0]!;
+    expect(resolveEntity(bundle, firstPc.id)).toEqual({
+      id: firstPc.id,
+      kind: 'party-member',
+      label: firstPc.name,
+      href: '/overview?party=' + encodeURIComponent(firstPc.id),
+    });
   });
 });

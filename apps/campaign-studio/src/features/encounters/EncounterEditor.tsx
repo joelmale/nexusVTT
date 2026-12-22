@@ -405,9 +405,15 @@ export function EncounterEditor({
                       <span className={styles.srOnly}>Custom name for {row.name}</span>
                       <input
                         aria-label={`Custom name for ${row.name}`}
+                        onBlur={(event) => {
+                          const trimmed = event.target.value.trim() || undefined;
+                          if (trimmed !== row.customName) {
+                            updateRow(index, { customName: trimmed });
+                          }
+                        }}
                         onChange={(event) =>
                           updateRow(index, {
-                            customName: event.target.value.trim() || undefined,
+                            customName: event.target.value || undefined,
                           })
                         }
                         placeholder="Custom Name (e.g. Boss / Scout)"

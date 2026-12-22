@@ -237,4 +237,44 @@ describe('HoardBuilderModal', () => {
     expect(mapHoardMagicItemType('unknown_category')).toBe('wondrous_item');
     expect(mapHoardMagicItemType(undefined)).toBe('wondrous_item');
   });
+
+  it('disables Add All when read-only, includes Encounters optgroup, and surfaces SaveResult errors (CSA-31)', async () => {
+    const readOnlyStore = {
+      ...mockStore,
+      editable: false,
+      isEditable: false,
+    } as unknown as BundleStore;
+    const { rerender } = render(
+      <HoardBuilderModal
+        isOpen={true}
+        onClose={vi.fn()}
+        bundle={bundle}
+        store={readOnlyStore}
+      />,
+    );
+    expect(
+      screen.getByRole('button', { name: /Add All to Campaign/i }),
+    ).toBeDisabled();
+
+    const failingStore = {
+      ...mockStore,
+      editable: true,
+      addItem: vi.fn().mockResolvedValue({ ok: false, error: 'Quota exceeded' }),
+    } as unknown as BundleStore;
+    rerender(
+      <HoardBuilderModal
+        isOpen={true}
+        onClose={vi.fn()}
+        bundle={bundle}
+        store={failingStore}
+      />,
+    );
+    expect(
+      screen.getByRole('group', { name: 'Encounters' }),
+    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add All to Campaign/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Quota exceeded/,
+    );
+  });
 });

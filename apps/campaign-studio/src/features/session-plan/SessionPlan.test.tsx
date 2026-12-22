@@ -2,6 +2,8 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
+import { createEmptyBundle } from '@/demo/fixture-registry';
+
 import type { SessionPlanViewModel } from './sessionPlanModels';
 import { SessionPlan } from './SessionPlan';
 
@@ -56,7 +58,7 @@ describe('SessionPlan', () => {
         onStepsChange={onStepsChange}
       />,
     );
-    const editor = screen.getByRole('textbox', { name: 'Session step notes' });
+    const editor = screen.getByRole('combobox', { name: 'Session step notes' });
     await user.clear(editor);
     await user.type(editor, 'New private instructions');
     expect(onStepsChange).toHaveBeenLastCalledWith([
@@ -280,11 +282,12 @@ describe('SessionPlan', () => {
       .forEach((button) => expect(button).toBeEnabled());
   });
 
-  it('updates header draft button to show revision when published', () => {
+  it('updates header status badge to show revision when published (non-button badge CSA-18)', () => {
     const { rerender } = render(
       <SessionPlan model={model} onCapability={vi.fn()} publishState="idle" />,
     );
-    expect(screen.getByRole('button', { name: /^draft/i })).toBeInTheDocument();
+    expect(screen.getByText('Draft')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^draft/i })).toBeNull();
 
     rerender(
       <SessionPlan
@@ -294,9 +297,7 @@ describe('SessionPlan', () => {
       />,
     );
     expect(
-      screen.getByRole('button', {
-        name: new RegExp(`published \\(rev ${model.revision}\\)`, 'i'),
-      }),
+      screen.getByText(new RegExp(`published \\(rev ${model.revision}\\)`, 'i')),
     ).toBeInTheDocument();
   });
 
@@ -486,8 +487,44 @@ describe('SessionPlan', () => {
   it('applies bold, italic, and @ reference formatting in StepRow (CS-32)', async () => {
     const user = userEvent.setup();
     const onStepsChange = vi.fn();
+    const baseBundle = createEmptyBundle({
+      createdAt: '2026-01-01T00:00:00Z',
+      description: '',
+      edition: '2024',
+      id: 'camp-ref',
+      name: 'Test Campaign',
+      updatedAt: '2026-01-01T00:00:00Z',
+    });
+    const refBundle = {
+      ...baseBundle,
+      npcs: [
+        {
+          appearance: '',
+          attitude: 'friendly',
+          campaignId: 'camp-ref',
+          clueIds: [],
+          factionIds: [],
+          id: 'npc-serin',
+          isMajor: false,
+          locationIds: [],
+          mannerisms: '',
+          motivation: '',
+          name: 'Captain Serin',
+          playerFacingSummary: '',
+          questIds: [],
+          relationship: '',
+          role: 'Harbormaster',
+          secrets: [],
+          sessionIds: [],
+          statsSummary: '',
+          status: 'active',
+          updatedLabel: 'today',
+        },
+      ],
+    };
     render(
       <SessionPlan
+        bundle={refBundle}
         model={model}
         onCapability={vi.fn()}
         onStepsChange={onStepsChange}
@@ -519,9 +556,80 @@ describe('SessionPlan', () => {
     await user.click(refBtn);
     expect(onStepsChange).toHaveBeenCalledWith([
       expect.objectContaining({
-        body: expect.stringContaining('@['),
+        body: expect.stringContaining('@'),
       }),
     ]);
+    expect(
+      screen.getByRole('listbox', { name: 'Mention suggestions' }),
+    ).toBeInTheDocument();
+  });
+
+  it('wires More session actions menu, Inspector drawer toggle, 0% readiness guard, live Preview, and dynamic dependencies (CSA-17/18/22)', async () => {
+    const user = userEvent.setup();
+    const onArchiveSession = vi.fn();
+    const emptyChecklistModel: SessionPlanViewModel = {
+      ...model,
+      checklist: [],
+      dependencies: [
+        { id: 'npc-serin', kind: 'npc', label: 'Captain Serin', ready: true },
+      ],
+    };
+
+    const { container } = render(
+      <SessionPlan
+        activateState="activated"
+        activeActivationId="act-42"
+        campaignId="camp-99"
+        latestPublishedRevision={4}
+        model={emptyChecklistModel}
+        onArchiveSession={onArchiveSession}
+        onCapability={vi.fn()}
+        onStepsChange={vi.fn()}
+        pinnedRevision={2}
+      />,
+    );
+
+    // Non-NaN 0% readiness width
+    const track = container.querySelector('[class*="progressTrack"] span');
+    expect(track).toHaveStyle({ width: '0%' });
+
+    // Live vs published indicator & Open table and run sheet link
+    expect(screen.getAllByText('Live r2 · Published r4').length).toBeGreaterThanOrEqual(1);
+    const openLinks = screen.getAllByRole('link', {
+      name: /open table and run sheet/i,
+    });
+    expect(openLinks[0]).toHaveAttribute(
+      'href',
+      '/campaign-home?campaignId=camp-99&activationId=act-42&open=run-sheet',
+    );
+
+    // Inspector drawer toggle + Escape close
+    const inspectorToggle = screen.getByRole('button', { name: 'Inspector' });
+    expect(inspectorToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(inspectorToggle);
+    expect(inspectorToggle).toHaveAttribute('aria-expanded', 'true');
+    await user.keyboard('{Escape}');
+    expect(inspectorToggle).toHaveAttribute('aria-expanded', 'false');
+
+    // Add a step dynamically and verify Preview uses live step + Dependencies updates
+    const textarea = screen.getByRole('combobox', { name: 'Session step notes' });
+    await user.clear(textarea);
+    await user.type(textarea, 'Updated live run beat text');
+
+    const moreBtn = screen.getByRole('button', { name: 'More session actions' });
+    await user.click(moreBtn);
+    await user.click(screen.getByRole('menuitem', { name: 'Export Run Sheet' }));
+    const exportDialog = await screen.findByRole('dialog');
+    expect(
+      within(exportDialog).getByText(/Updated live run beat text/),
+    ).toBeInTheDocument();
+    await user.click(
+      within(exportDialog).getByRole('button', { name: /close/i }),
+    );
+
+    await user.click(moreBtn);
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    expect(onArchiveSession).toHaveBeenCalledTimes(1);
   });
 
   it('renders the references tab with referenced entities and backlinks (CS-33)', async () => {
@@ -625,27 +733,17 @@ describe('SessionPlan', () => {
     expect(screen.getByText('Session Run Sheet Export')).toBeInTheDocument();
   });
 
-  it('opens revision history modal and cleanly labels Chat Prep as experimental (CS-35)', async () => {
+  it('opens revision history modal and omits removed Chat Prep stub tab (CS-35, CSA-19)', async () => {
     const user = userEvent.setup();
-    const onCapability = vi.fn();
-    render(<SessionPlan model={model} onCapability={onCapability} />);
+    render(<SessionPlan model={model} onCapability={vi.fn()} />);
 
     // View history
     await user.click(screen.getByRole('button', { name: /View history/i }));
     expect(screen.getByRole('dialog')).toBeInTheDocument();
     expect(screen.getByText(/Revision History/i)).toBeInTheDocument();
 
-    // Chat Prep tab
-    const chatTab = screen.getByRole('tab', { name: /Chat Prep/i });
-    expect(chatTab).toHaveTextContent('Experimental');
-    await user.click(chatTab);
-    expect(onCapability).toHaveBeenCalledWith('session-plan.chat-prep');
-    expect(screen.getByText('AI Chat Preparation')).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        /Conversational session prep with the Codex AI assistant/i,
-      ),
-    ).toBeInTheDocument();
+    // Chat Prep stub tab removed in Phase 6
+    expect(screen.queryByRole('tab', { name: /Chat Prep/i })).toBeNull();
   });
 
   it('filters library objects by type counter and act folder structure (CS-36)', async () => {
@@ -773,5 +871,97 @@ describe('SessionPlan', () => {
     expect(onAuthoringChange).toHaveBeenLastCalledWith({
       attachments: ['att-2'],
     });
+  });
+
+  it('stores mapId instead of sceneTemplateId when selecting a campaign-map target', async () => {
+    const user = userEvent.setup();
+    const onStepsChange = vi.fn();
+    const mapId = '65bc5c98-67d4-49fc-b577-bdb52ef595b7';
+    const sceneTemplateId = '77777777-7777-4777-8777-777777777777';
+    const baseBundle = createEmptyBundle('camp-1', 'Test Campaign');
+    const bundle = {
+      ...baseBundle,
+      maps: [
+        {
+          id: mapId,
+          campaignId: 'camp-1',
+          title: 'Forest Checkpoint',
+          description: '',
+          imagePath: '/assets/defaults/base_maps/forest.webp',
+          locationIds: [],
+          layers: [],
+          pins: [],
+        },
+      ],
+      sceneTemplates: [
+        {
+          id: sceneTemplateId,
+          title: 'Harbor Docks Template',
+          backgroundAssetRef: { target: 'asset', assetId: 'asset-1' },
+        },
+      ],
+    };
+    const testModel: SessionPlanViewModel = {
+      ...model,
+      recentObjects: [
+        { id: mapId, subtitle: 'Map', title: 'Forest Checkpoint', type: 'scene' },
+        {
+          id: sceneTemplateId,
+          subtitle: 'Scene Template',
+          title: 'Harbor Docks Template',
+          type: 'scene',
+        },
+      ],
+      steps: [
+        {
+          body: 'Open the scene.',
+          command: 'open-scene',
+          durationMinutes: 10,
+          id: 'step-scene',
+          title: 'Arrival',
+          track: 'main',
+          visibility: 'shared',
+        },
+      ],
+    };
+
+    render(
+      <SessionPlan
+        bundle={bundle}
+        model={testModel}
+        onCapability={vi.fn()}
+        onStepsChange={onStepsChange}
+      />,
+    );
+
+    const targetSelect = screen.getByRole('combobox', {
+      name: /Target entity for Arrival/i,
+    });
+    await user.selectOptions(targetSelect, mapId);
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: mapId,
+        mapId,
+        sceneTemplateId: undefined,
+      }),
+    ]);
+
+    await user.selectOptions(targetSelect, sceneTemplateId);
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: sceneTemplateId,
+        sceneTemplateId,
+        mapId: undefined,
+      }),
+    ]);
+
+    await user.selectOptions(targetSelect, '');
+    expect(onStepsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({
+        objectId: undefined,
+        mapId: undefined,
+        sceneTemplateId: undefined,
+      }),
+    ]);
   });
 });

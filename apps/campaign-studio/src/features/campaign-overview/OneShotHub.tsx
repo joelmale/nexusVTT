@@ -2,7 +2,7 @@ import ArrowRight from 'lucide-react/dist/esm/icons/arrow-right';
 import CalendarDays from 'lucide-react/dist/esm/icons/calendar-days';
 import Printer from 'lucide-react/dist/esm/icons/printer';
 import Sparkles from 'lucide-react/dist/esm/icons/sparkles';
-import { useContext, useId, useMemo, useState } from 'react';
+import { useContext, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import type { CampaignFixtureBundle } from '@/demo/fixture-registry';
@@ -23,7 +23,6 @@ export interface OneShotHubProps {
   basePath: string;
   onExportRunSheet?: () => void;
   store?: BundleStore;
-  onSeedTemplate?: () => void;
 }
 
 export function OneShotHub({
@@ -31,7 +30,6 @@ export function OneShotHub({
   basePath,
   onExportRunSheet,
   store: propStore,
-  onSeedTemplate,
 }: OneShotHubProps) {
   const budgetSelectId = useId();
   const sectionContext = useContext(SectionContext);
@@ -43,10 +41,20 @@ export function OneShotHub({
     return bundle.sessions.find((s) => s.id === sId) ?? bundle.sessions[0];
   }, [bundle]);
 
+  const hydratedBudgetMinutes =
+    typeof session?.durationHours === 'number' && session.durationHours > 0
+      ? Math.round(session.durationHours * 60)
+      : DEFAULT_TARGET_BUDGET_MINUTES;
+
   const [targetBudgetMinutes, setTargetBudgetMinutes] = useState(
-    DEFAULT_TARGET_BUDGET_MINUTES,
+    hydratedBudgetMinutes,
   );
   const [internalExportModalOpen, setInternalExportModalOpen] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+
+  useEffect(() => {
+    setTargetBudgetMinutes(hydratedBudgetMinutes);
+  }, [hydratedBudgetMinutes]);
 
   const model = useMemo(
     () => buildOneShotModel(bundle, targetBudgetMinutes),
@@ -68,30 +76,72 @@ export function OneShotHub({
     }
   };
 
-  const handleBudgetChange = (minutes: number) => {
+  const handleBudgetChange = async (minutes: number) => {
     setTargetBudgetMinutes(minutes);
-    if (session && store?.updateItem) {
-      void store.updateItem('session', session.id, {
+    if (!store?.editable) return;
+    setActionError(undefined);
+    if (session && store.updateItem) {
+      const res = await store.updateItem('session', session.id, {
         durationHours: minutes / 60,
       });
+      if (!res.ok) {
+        setActionError(res.error || 'Could not update session budget.');
+      }
+      return;
+    }
+    if (!session && store.addItem) {
+      const res = await store.addItem('session', {
+        number: 1,
+        title: `${bundle.campaign.title || 'One-Shot'} Session 1`,
+        status: 'planned',
+        durationHours: minutes / 60,
+      });
+      if (!res.ok) {
+        setActionError(res.error || 'Could not create initial session.');
+        return;
+      }
+      await store.reload?.();
     }
   };
 
   const handleSeedTemplate = async () => {
-    if (onSeedTemplate) {
-      onSeedTemplate();
-      return;
-    }
-    if (session && store?.updateItem) {
-      await store.updateItem('session', session.id, {
-        plan: {
-          ...session.plan,
-          steps: ONE_SHOT_TEMPLATE_STEPS,
-        },
+    if (!store?.editable) return;
+    setActionError(undefined);
+    const planPatch = {
+      ...(session?.plan ?? {
+        revision: 1,
+        estimatedMinutes: 240,
+        readiness: [],
+        dependencies: [],
+        notes: [],
+        playerFacingSummary: '',
+        attachments: [],
+        defaultVisibility: 'dm-only' as const,
+      }),
+      steps: ONE_SHOT_TEMPLATE_STEPS,
+    };
+    if (session && store.updateItem) {
+      const res = await store.updateItem('session', session.id, {
+        plan: planPatch,
       });
-      if (store.reload) {
-        await store.reload();
+      if (!res.ok) {
+        setActionError(res.error || 'Could not seed one-shot pacing template.');
+        return;
       }
+      await store.reload?.();
+    } else if (!session && store.addItem) {
+      const res = await store.addItem('session', {
+        number: 1,
+        title: `${bundle.campaign.title || 'One-Shot'} Session 1`,
+        status: 'planned',
+        durationHours: targetBudgetMinutes / 60,
+        plan: planPatch,
+      });
+      if (!res.ok) {
+        setActionError(res.error || 'Could not create initial session.');
+        return;
+      }
+      await store.reload?.();
     }
   };
 
@@ -130,8 +180,9 @@ export function OneShotHub({
             <select
               id={budgetSelectId}
               className={styles.budgetSelect}
+              disabled={Boolean(store && !store.editable)}
               value={targetBudgetMinutes}
-              onChange={(e) => handleBudgetChange(Number(e.target.value))}
+              onChange={(e) => void handleBudgetChange(Number(e.target.value))}
               aria-label="Target Time Budget"
             >
               <option value={120}>2 hours (120 min)</option>
@@ -226,12 +277,18 @@ export function OneShotHub({
           </div>
         </div>
 
+        {actionError ? (
+          <p className={styles.budgetLabel} role="alert">
+            {actionError}
+          </p>
+        ) : null}
+
         <div className={styles.actionsRow}>
-          {model.isTemplateSuggestion && (
+          {model.isTemplateSuggestion && (!store || store.editable) && (
             <button
               type="button"
               className={styles.btnSeed}
-              onClick={handleSeedTemplate}
+              onClick={() => void handleSeedTemplate()}
               aria-label="Seed One-Shot Pacing Template"
             >
               <Sparkles aria-hidden="true" size={15} />

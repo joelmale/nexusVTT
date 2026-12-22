@@ -158,6 +158,9 @@ describe('FactionGeneratorModal', () => {
       // 3 factions created + key figures NPCs
       expect(addItemMock).toHaveBeenCalledWith('faction', expect.any(Object));
       expect(addItemMock).toHaveBeenCalledWith('npc', expect.any(Object));
+      expect(updateItemMock).toHaveBeenCalledWith('npc', expect.any(String), {
+        factionIds: [expect.any(String)],
+      });
       // Cross-linking relationships updated
       expect(updateItemMock).toHaveBeenCalledWith('faction', expect.any(String), expect.objectContaining({
         alliedFactionIds: expect.any(Array),
@@ -167,6 +170,18 @@ describe('FactionGeneratorModal', () => {
       expect(onClose).toHaveBeenCalled();
       // Persisting is a chain of awaited saves; give headroom under heavy test worker concurrency.
     }, { timeout: 10000 });
+  });
+
+  it('renders separate Primary Asset and Vulnerability inputs (CSA-47)', async () => {
+    const user = userEvent.setup();
+    renderModal();
+    const assetInputs = screen.getAllByLabelText('Primary Asset');
+    const vulnInputs = screen.getAllByLabelText('Vulnerability');
+    expect(assetInputs.length).toBeGreaterThan(0);
+    expect(vulnInputs.length).toBeGreaterThan(0);
+    await user.clear(vulnInputs[0]);
+    await user.type(vulnInputs[0], 'Corrupt quartermaster');
+    expect(vulnInputs[0]).toHaveValue('Corrupt quartermaster');
   });
 
   it('displays validation error if faction name is cleared', async () => {

@@ -64,6 +64,11 @@
  */
 import type { CampaignSummary } from './campaign-api';
 import {
+  encounterEditionSchema,
+  encounterFactionSchema,
+  encounterHpPolicySchema,
+  encounterInitiativePolicySchema,
+  mapSettingsSchema,
   sessionPlanSchema,
   type SessionPlan as ContractSessionPlan,
 } from '@nexus/game-contracts';
@@ -105,6 +110,7 @@ import type {
   CampaignQuest,
   FolderRecord,
   HandoutAudience,
+  LibraryObject,
   NpcCombatSummary,
   NpcStatBlockRef,
   QuestObjective,
@@ -228,6 +234,14 @@ export interface ServerBundleStore {
   reorderNotes(orderedIds: string[]): Promise<ReorderResult>;
   /** Latest bundle held by the store (updated after every successful save). */
   getBundle(): CampaignFixtureBundle;
+  /** Alias for reading the latest controller-held bundle synchronously. */
+  getLatestBundle(): CampaignFixtureBundle;
+  /** Authoritative tracked revisions for a session and its linked plan. */
+  getSessionRevisions(sessionId: string): {
+    sessionRevision?: number;
+    planRevision?: number;
+    planId?: string;
+  };
   /** Notified after every successful load/save. Returns an unsubscribe. */
   subscribe(listener: (bundle: CampaignFixtureBundle) => void): () => void;
 }
@@ -483,11 +497,15 @@ function normalize(
           ruleset: raw.statBlockRef.ruleset === '2024' ? '2024' : '2014',
         };
       }
+      const portraitUrl = storableImageUrl(raw.portraitUrl);
+      const alignment = str(raw.alignment).trim();
       return {
         ...base,
         name,
         role: str(raw.role),
         ancestry: str(raw.ancestry),
+        ...(alignment ? { alignment } : {}),
+        ...(portraitUrl ? { portraitUrl } : {}),
         factionIds: strings(raw.factionIds),
         motivation: str(raw.motivation),
         relationship: str(raw.relationship),
@@ -668,6 +686,9 @@ function normalize(
     case 'encounter':
       return {
         ...base,
+        edition: encounterEditionSchema.safeParse(raw.edition).data,
+        hpPolicy: encounterHpPolicySchema.safeParse(raw.hpPolicy).data,
+        initiativePolicy: encounterInitiativePolicySchema.safeParse(raw.initiativePolicy).data,
         title: str(raw.title),
         kind: oneOf(
           raw.kind,
@@ -688,6 +709,12 @@ function normalize(
         composition: Array.isArray(raw.composition)
           ? raw.composition.filter(isRecord).map((component) => ({
               name: str(component.name),
+              faction: encounterFactionSchema.safeParse(component.faction).data,
+              ...(typeof component.customName === 'string' &&
+              component.customName.trim()
+                ? { customName: component.customName.trim() }
+                : {}),
+              ...(typeof component.fixedHp === 'number' && component.fixedHp > 0 ? {fixedHp: component.fixedHp} : {}),
               count: num(component.count, 1),
               ruleset: oneOf(
                 component.ruleset,
@@ -844,6 +871,7 @@ function normalize(
           : raw.imagePath
             ? str(raw.imagePath)
             : undefined,
+        ...mapSettingsSchema.parse(raw),
         imageAssetRef,
         dimensions,
         layers: Array.isArray(raw.layers)
@@ -994,7 +1022,7 @@ function persistedFields(
   if (kind === 'handout' || kind === 'handout-folder') {
     const keep =
       kind === 'handout'
-        ? ['body', 'folderId', 'order', 'audience']
+        ? ['body', 'summary', 'folderId', 'order', 'audience']
         : ['order'];
     for (const key of keep) {
       if (entity[key] !== undefined) fields[key] = entity[key];
@@ -1107,6 +1135,7 @@ function buildData(
       revision,
       title: str(entity[titleKey(kind)]).trim(),
       description: str(entity.description ?? ''),
+      ...mapSettingsSchema.parse(entity),
       imageAssetRef: rawImage,
       ...(storableImageUrl(entity.imagePath)
         ? { imageUrl: storableImageUrl(entity.imagePath) }
@@ -1270,12 +1299,17 @@ function lifecycleOf(summary: CampaignSummary): CampaignLifecycle {
 }
 
 interface Extras {
-  sceneTemplates: { id: string; title: string }[];
+  sceneTemplates: {
+    id: string;
+    title: string;
+    backgroundAssetRef?: { target: 'asset'; assetId: string };
+  }[];
   maps: { id: string; title: string }[];
   plans: {
     id: string;
     title: string;
     status: string;
+    revision?: number;
     data?: ContractSessionPlan;
   }[];
 }
@@ -1448,32 +1482,133 @@ function buildBundle(
         }));
   const pins: MapPin[] = maps.flatMap((map) =>
     Array.isArray(map.pins)
-      ? map.pins.map((pin, index) => ({
-          ...pin,
-          mapId: map.id,
-          locationId:
-            pin.locationId ||
-            locations.find((location) =>
-              pin.linkedObjectRefs?.some(
-                (ref) =>
-                  ref.target === 'campaign-object' && ref.id === location.id,
-              ),
-            )?.id ||
-            '',
-          order: pin.order ?? index + 1,
-          selectedByDefault: false,
-        }))
+      ? map.pins.map((pin, index) => {
+          const refObjectIds = Array.isArray(pin.linkedObjectRefs)
+            ? pin.linkedObjectRefs
+                .filter(
+                  (ref): ref is { target: string; id: string } =>
+                    ref.target === 'campaign-object' &&
+                    typeof ref.id === 'string' &&
+                    ref.id.length > 0,
+                )
+                .map((ref) => ref.id)
+            : [];
+          const linkedObjectIds = Array.from(
+            new Set([...(pin.linkedObjectIds ?? []), ...refObjectIds]),
+          );
+          return {
+            ...pin,
+            mapId: map.id,
+            linkedObjectIds,
+            locationId:
+              pin.locationId ||
+              locations.find((location) =>
+                pin.linkedObjectRefs?.some(
+                  (ref) =>
+                    ref.target === 'campaign-object' && ref.id === location.id,
+                ),
+              )?.id ||
+              '',
+            order: pin.order ?? index + 1,
+            selectedByDefault: false,
+          };
+        })
       : [],
   );
 
+  const labelForLibraryItem = (id: string): string => {
+    const tracked = items.get(id);
+    if (!tracked) return 'Saved';
+    return tracked.revision > 1 ? `Rev ${tracked.revision}` : 'Saved';
+  };
+  const updatedAtFor = (id: string): string => items.get(id)?.updatedAt ?? '';
+
+  const libraryObjects: LibraryObject[] = [
+    ...extras.sceneTemplates.map((scene) => ({
+      id: scene.id,
+      title: scene.title,
+      kind: 'scene' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(scene.id),
+    })),
+    ...maps
+      .filter(
+        (map) =>
+          !extras.sceneTemplates.some((scene) => scene.id === map.id),
+      )
+      .map((map) => ({
+        id: map.id,
+        title: map.title,
+        kind: 'scene' as const,
+        folderActId: '',
+        updatedLabel: labelForLibraryItem(map.id),
+      })),
+    ...encounters.map((encounter) => ({
+      id: encounter.id,
+      title: encounter.title,
+      kind: 'encounter' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(encounter.id),
+    })),
+    ...npcs.map((npc) => ({
+      id: npc.id,
+      title: npc.name,
+      kind: 'npc' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(npc.id),
+    })),
+    ...handouts.map((handout) => ({
+      id: handout.id,
+      title: handout.title,
+      kind: 'handout' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(handout.id),
+    })),
+    ...notes.map((note) => ({
+      id: note.id,
+      title: note.title,
+      kind: 'lore' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(note.id),
+    })),
+    ...locations.map((location) => ({
+      id: location.id,
+      title: location.name,
+      kind: 'lore' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(location.id),
+    })),
+    ...quests.map((quest) => ({
+      id: quest.id,
+      title: quest.title,
+      kind: 'quest' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(quest.id),
+    })),
+    ...factions.map((faction) => ({
+      id: faction.id,
+      title: faction.name,
+      kind: 'faction' as const,
+      folderActId: '',
+      updatedLabel: labelForLibraryItem(faction.id),
+    })),
+  ].sort((a, b) => updatedAtFor(b.id).localeCompare(updatedAtFor(a.id)));
+
+  const edition =
+    typeof summary.edition === 'string' && summary.edition
+      ? summary.edition
+      : base.campaign.edition || '2024';
+  const is2014 = /2014|5\.1/.test(edition);
+  const ruleset = is2014 ? 'D&D 5e (2014)' : 'D&D 5e (2024)';
+  const catalogEdition = is2014 ? ('2014' as const) : ('2024' as const);
+
   return Object.freeze({
     ...base,
+    campaignRole: summary.role ?? 'owner',
     campaign: {
       ...base.campaign,
-      edition:
-        typeof summary.edition === 'string' && summary.edition
-          ? summary.edition
-          : base.campaign.edition || '2024',
+      edition,
+      ruleset,
       mode:
         summary.mode === 'one-shot'
           ? ('one-shot' as const)
@@ -1519,15 +1654,17 @@ function buildBundle(
       sessionIds: sessionsByQuest.get(quest.id) ?? [],
     })),
     objectives,
-    locations: locations.map((location) => ({
-      ...location,
-      mapId:
-        location.mapId ||
-        pins.find((pin) => pin.locationId === location.id)?.mapId,
-      encounterIds: encounters
-        .filter((encounter) => encounter.locationIds.includes(location.id))
-        .map((encounter) => encounter.id),
-    })),
+    locations: locations.map((location) => {
+      const linkedPin = pins.find((pin) => pin.locationId === location.id);
+      return {
+        ...location,
+        mapId: location.mapId || linkedPin?.mapId,
+        pinId: location.pinId || linkedPin?.id,
+        encounterIds: encounters
+          .filter((encounter) => encounter.locationIds.includes(location.id))
+          .map((encounter) => encounter.id),
+      };
+    }),
     acts,
     encounters: encounters.map((encounter) => ({
       ...encounter,
@@ -1539,6 +1676,7 @@ function buildBundle(
     folders,
     maps,
     pins,
+    libraryObjects,
     sessions,
     sceneTemplates: extras.sceneTemplates,
     homebrewMonsters,
@@ -1546,6 +1684,11 @@ function buildBundle(
     secrets,
     inboxNotes,
     pinnedObjectIds: [...pinnedObjectIds],
+    catalog: {
+      ...base.catalog,
+      edition: catalogEdition,
+      playerCharacters,
+    },
     source: 'server',
   });
 }
@@ -1741,9 +1884,9 @@ export function createServerBundleStore(
   }
 
   async function load(): Promise<CampaignFixtureBundle> {
-    const [list, fetchedPins] = await Promise.all([
+    const [list, pinsRes] = await Promise.all([
       http(objectsPath(campaign.id)),
-      fetchPinnedObjectIds(campaign.id).catch(() => [] as string[]),
+      http(`/api/campaigns/${encodeURIComponent(campaign.id)}/prep/pins`),
     ]);
     if (!list.ok) throw new Error(list.error ?? 'Failed to load campaign.');
     const live = asListItems(list.body).filter(
@@ -1751,8 +1894,13 @@ export function createServerBundleStore(
     );
 
     items.clear();
-    removed.clear();
-    pinnedIds = new Set(fetchedPins);
+    if (
+      pinsRes.ok &&
+      isRecord(pinsRes.body) &&
+      Array.isArray(pinsRes.body.pinnedObjectIds)
+    ) {
+      pinnedIds = new Set(pinsRes.body.pinnedObjectIds as string[]);
+    }
     extras = {
       sceneTemplates: live
         .filter((item) => item.kind === 'scene-template')
@@ -1766,11 +1914,31 @@ export function createServerBundleStore(
           id: item.id,
           title: item.title,
           status: item.status,
+          revision: item.currentRevision,
         })),
     };
 
-    await Promise.all(
-      extras.plans.map(async (plan) => {
+    await Promise.all([
+      ...extras.sceneTemplates.map(async (tpl) => {
+        const detail = await http(`${objectsPath(campaign.id)}/${tpl.id}`);
+        if (
+          !detail.ok ||
+          !isRecord(detail.body) ||
+          !isRecord(detail.body.revision) ||
+          !isRecord(detail.body.revision.data)
+        ) {
+          return;
+        }
+        const bg = detail.body.revision.data.backgroundAssetRef;
+        if (
+          isRecord(bg) &&
+          bg.target === 'asset' &&
+          typeof bg.assetId === 'string'
+        ) {
+          tpl.backgroundAssetRef = { target: 'asset', assetId: bg.assetId };
+        }
+      }),
+      ...extras.plans.map(async (plan) => {
         const detail = await http(`${objectsPath(campaign.id)}/${plan.id}`);
         if (
           !detail.ok ||
@@ -1780,8 +1948,11 @@ export function createServerBundleStore(
           return;
         const parsed = sessionPlanSchema.safeParse(detail.body.revision.data);
         if (parsed.success) plan.data = parsed.data;
+        if (typeof detail.body.revision.revision === 'number') {
+          plan.revision = detail.body.revision.revision;
+        }
       }),
-    );
+    ]);
 
     const editable = live.filter((item) => EDITABLE_KINDS.includes(item.kind));
     const loaded = await mapPool(editable, LOAD_CONCURRENCY, async (item) => {
@@ -1812,6 +1983,9 @@ export function createServerBundleStore(
         status: item.status,
       });
     }
+    for (const id of items.keys()) {
+      removed.delete(id);
+    }
     return publish();
   }
 
@@ -1825,6 +1999,10 @@ export function createServerBundleStore(
   async function writeSessionPlan(
     entity: Entity,
     tracked?: Tracked,
+    expectedRevisions?: {
+      expectedSessionRevision?: number;
+      expectedPlanRevision?: number;
+    },
   ): Promise<SaveResult> {
     const priorPending = pendingSessionWrites.get(entity.id);
     const pendingPlan = priorPending?.body.plan;
@@ -1834,7 +2012,15 @@ export function createServerBundleStore(
       newId();
     const linked = extras.plans.find((plan) => plan.id === planId);
     entity.planId = planId;
-    const fingerprint = JSON.stringify({ entity, expected: tracked?.revision });
+    const expectedSessionRev =
+      expectedRevisions?.expectedSessionRevision ?? tracked?.revision;
+    const expectedPlanRev =
+      expectedRevisions?.expectedPlanRevision ?? linked?.data?.revision;
+    const fingerprint = JSON.stringify({
+      entity,
+      expectedSessionRev,
+      expectedPlanRev,
+    });
     let pending = pendingSessionWrites.get(entity.id);
     if (!pending || pending.fingerprint !== fingerprint) {
       const now = new Date().toISOString();
@@ -1842,7 +2028,7 @@ export function createServerBundleStore(
         campaign.id,
         'session',
         entity,
-        (tracked?.revision ?? 0) + 1,
+        (expectedSessionRev ?? 0) + 1,
         tracked?.createdAt ?? now,
         now,
         trackedRevision,
@@ -1853,7 +2039,7 @@ export function createServerBundleStore(
         sessionId: entity.id,
         campaignId: campaign.id,
         title: str(entity.title),
-        revision: (linked?.data?.revision ?? 0) + 1,
+        revision: (expectedPlanRev ?? 0) + 1,
         createdAt: linked?.data?.createdAt ?? now,
         updatedAt: now,
       });
@@ -1862,8 +2048,8 @@ export function createServerBundleStore(
         body: {
           session: data,
           plan,
-          expectedSessionRevision: tracked?.revision,
-          expectedPlanRevision: linked?.data?.revision,
+          expectedSessionRevision: expectedSessionRev,
+          expectedPlanRevision: expectedPlanRev,
           requestId: newId(),
         },
       };
@@ -1873,12 +2059,16 @@ export function createServerBundleStore(
       `/api/campaigns/${encodeURIComponent(campaign.id)}/prep/sessions/${entity.id}/authoring`,
       { method: 'PUT', body: JSON.stringify(pending.body) },
     );
-    if (!response.ok)
+    if (!response.ok) {
+      if (response.status === 409) {
+        pendingSessionWrites.delete(entity.id);
+      }
       return {
         ok: false,
         conflict: response.status === 409,
         error: response.error ?? 'The session plan could not be saved.',
       };
+    }
     pendingSessionWrites.delete(entity.id);
     await load();
     return { ok: true };
@@ -1952,10 +2142,22 @@ export function createServerBundleStore(
     if (!tracked || tracked.kind !== kind) {
       return { ok: false, error: 'not-found' };
     }
-    const merged = mergeEntity(kind, tracked.entity, patch);
+    const {
+      expectedSessionRevision,
+      expectedPlanRevision,
+      ...entityPatch
+    } = patch;
+    const merged = mergeEntity(kind, tracked.entity, entityPatch);
     if (kind === 'session' && patch.plan !== undefined) {
       merged.plan = patch.plan;
-      return writeSessionPlan(merged, tracked);
+      return writeSessionPlan(merged, tracked, {
+        ...(typeof expectedSessionRevision === 'number'
+          ? { expectedSessionRevision }
+          : {}),
+        ...(typeof expectedPlanRevision === 'number'
+          ? { expectedPlanRevision }
+          : {}),
+      });
     }
     const result = await write(kind, merged, tracked);
     if (!result.ok) {
@@ -2001,6 +2203,21 @@ export function createServerBundleStore(
   ): Promise<SaveResult> {
     const tracked = items.get(id);
     if (!tracked || tracked.kind !== kind) {
+      if (kind === 'session') {
+        const orphanIndex = extras.plans.findIndex((p) => p.id === id);
+        if (orphanIndex >= 0) {
+          const orphan = extras.plans[orphanIndex]!;
+          const result = await setStatus(
+            'archive',
+            orphan.id,
+            orphan.revision ?? 1,
+          );
+          if (!result.ok) return result;
+          extras.plans.splice(orphanIndex, 1);
+          publish();
+          return { ok: true };
+        }
+      }
       return { ok: false, error: 'not-found' };
     }
     // Optimistic: drop it from the bundle, put it back if the server says no.
@@ -2182,6 +2399,23 @@ export function createServerBundleStore(
     return { ok: true, id: objectId, pinned: nextPinned };
   }
 
+  function getSessionRevisions(sessionId: string): {
+    sessionRevision?: number;
+    planRevision?: number;
+    planId?: string;
+  } {
+    const tracked = items.get(sessionId);
+    const planId = tracked ? str(tracked.entity.planId) || undefined : undefined;
+    const linked = planId
+      ? extras.plans.find((plan) => plan.id === planId)
+      : undefined;
+    return {
+      sessionRevision: tracked?.revision,
+      planRevision: linked?.data?.revision,
+      planId,
+    };
+  }
+
   return {
     load,
     reload: load,
@@ -2194,6 +2428,8 @@ export function createServerBundleStore(
     seedFromFixture,
     reorderNotes,
     getBundle: () => bundle,
+    getLatestBundle: () => bundle,
+    getSessionRevisions,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -2242,11 +2478,32 @@ function mergeEntity(
 
 // -------------------------------------------------------------- seeding
 
+const MENTION_REF = /@\[([^\]\n]*)\]\(ref:([\w-]+)\)/g;
+
+function remapMentions(text: string, idMap: Map<string, string>): string {
+  return text.replace(MENTION_REF, (full, label: string, id: string) => {
+    const mapped = idMap.get(id);
+    return mapped ? `@[${label}](ref:${mapped})` : full;
+  });
+}
+
 export function remap(
   entity: Record<string, unknown>,
   idMap: Map<string, string>,
 ): Record<string, unknown> {
   const out = { ...entity };
+  for (const [key, value] of Object.entries(out)) {
+    if (key === 'id' || key === 'campaignId') continue;
+    if (typeof value === 'string' && value.includes('(ref:')) {
+      out[key] = remapMentions(value, idMap);
+    } else if (Array.isArray(value)) {
+      out[key] = value.map((entry) =>
+        typeof entry === 'string' && entry.includes('(ref:')
+          ? remapMentions(entry, idMap)
+          : entry,
+      );
+    }
+  }
   for (const key of SINGLE_REF_KEYS) {
     if (typeof out[key] === 'string') {
       const mapped = idMap.get(out[key] as string);
@@ -2402,10 +2659,20 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
   // Fixture lore and handouts both become campaign-wide notes (seedNotes).
   const { notes, clueNoteIds } = seedNotes(fixture);
   notes.forEach((note) => idMap.set(note.id, newId()));
-  for (const [clueId, noteId] of clueNoteIds) {
-    const mapped = idMap.get(noteId);
-    if (mapped) idMap.set(clueId, mapped);
+  if ((fixture.secrets ?? []).length > 0) {
+    for (const clue of fixture.clues) {
+      const mappedSecret = idMap.get(`secret-${clue.id}`);
+      if (mappedSecret) idMap.set(clue.id, mappedSecret);
+    }
+  } else {
+    for (const [clueId, noteId] of clueNoteIds) {
+      const mapped = idMap.get(noteId);
+      if (mapped) idMap.set(clueId, mapped);
+    }
   }
+  const seededIds = new Set<string>(idMap.values());
+  const seededRevisionOf = (id: string) =>
+    seededIds.has(id) ? 1 : undefined;
 
   const result: SeedResult = {
     campaignId: created.id,
@@ -2436,12 +2703,13 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
       {
         ...note,
         id: newNoteId,
+        body: remapMentions(note.body, idMap),
         anchor: { type: 'campaign' },
         order: noteIndex,
       },
       created.id,
     );
-    const failure = await postNew(created.id, 'note', entity);
+    const failure = await postNew(created.id, 'note', entity, seededRevisionOf);
     if (!failure) {
       count('note');
       createdEntryIds.add(newNoteId);
@@ -2499,8 +2767,10 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
       const entity = {
         id: newItemId,
         campaignId: created.id,
+        ...mapSettingsSchema.parse(sourceMap),
         title: str(sourceMap.title),
         description: str(sourceMap.description ?? ''),
+        ...(sourceMap.imagePath ? { imagePath: sourceMap.imagePath } : {}),
         imageAssetRef: sourceMap.imageAssetRef ?? {
           target: 'asset',
           assetId: 'demo-ashes-of-veyra-map',
@@ -2509,7 +2779,12 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
         layers: remappedLayers,
         pins: remappedPins,
       };
-      const failure = await postNew(created.id, 'campaign-map', entity);
+      const failure = await postNew(
+        created.id,
+        'campaign-map',
+        entity,
+        seededRevisionOf,
+      );
       if (!failure) {
         count('campaign-map');
       } else {
@@ -2574,7 +2849,7 @@ export async function seedFromFixture(slug: string): Promise<SeedResult> {
     if (kind === 'session' && typeof draft.planId === 'string') {
       entity.planId = draft.planId;
     }
-    const failure = await postNew(created.id, kind, entity);
+    const failure = await postNew(created.id, kind, entity, seededRevisionOf);
     if (!failure) {
       count(kind);
       if (['npc', 'location', 'faction', 'quest'].includes(kind)) {
@@ -2808,13 +3083,14 @@ async function postNew(
   campaignId: string,
   kind: EditableKind,
   entity: Entity,
+  revisionOf?: (id: string) => number | undefined,
 ): Promise<string | undefined> {
   const now = new Date().toISOString();
   const response = await http(objectsPath(campaignId), {
     method: 'POST',
     body: JSON.stringify({
       kind: serverKind(kind),
-      data: buildData(campaignId, kind, entity, 1, now, now),
+      data: buildData(campaignId, kind, entity, 1, now, now, revisionOf),
       requestId: newId(),
     }),
   });
@@ -2823,9 +3099,8 @@ async function postNew(
 
 /**
  * Notes to seed from an example: its lore and handouts (already merged into
- * `fixture.notes`, with their audience) plus clues. Session anchors need server session ids and
- * sessions are not seeded, so a session's clues become one campaign-wide note
- * that names the session in its title; unlinked clues share one "Clues" note.
+ * `fixture.notes`, with their audience) plus fallback clue notes when the
+ * fixture does not already define structured secrets.
  */
 function seedNotes(fixture: CampaignFixtureBundle): {
   notes: CampaignNote[];
@@ -2833,6 +3108,9 @@ function seedNotes(fixture: CampaignFixtureBundle): {
 } {
   const notes = [...fixture.notes];
   const clueNoteIds = new Map<string, string>();
+  if ((fixture.secrets ?? []).length > 0) {
+    return { notes, clueNoteIds };
+  }
   const clueLine = (clue: CampaignFixtureBundle['clues'][number]) =>
     `- **${clue.title}** (${clue.status}): ${clue.meaning}`;
   const linked = new Set<string>();
@@ -2889,6 +3167,7 @@ export interface ObjectRevisionSummary {
 export async function fetchObjectRevisions(
   campaignId: string,
   objectId: string,
+  kind?: EditableKind,
 ): Promise<ObjectRevisionSummary[]> {
   const result = await http(
     `/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(objectId)}/revisions`,
@@ -2900,7 +3179,57 @@ export async function fetchObjectRevisions(
   ) {
     return [];
   }
-  return result.body.revisions as ObjectRevisionSummary[];
+  return result.body.revisions.filter(isRecord).map((row) => {
+    const revision = num(row.revision, 1);
+    const createdAt = str(row.createdAt);
+    const createdBy = str(row.createdBy);
+    if (isRecord(row.snapshot)) {
+      return {
+        revision,
+        createdAt,
+        createdBy,
+        snapshot: row.snapshot,
+      };
+    }
+    if (isRecord(row.data)) {
+      const data = row.data;
+      if (isRecord(data.authoring) || Array.isArray(data.steps)) {
+        return {
+          revision,
+          createdAt,
+          createdBy,
+          snapshot: contractToAuthoring(
+            data as unknown as ContractSessionPlan,
+          ) as unknown as Record<string, unknown>,
+        };
+      }
+      if (kind) {
+        return {
+          revision,
+          createdAt,
+          createdBy,
+          snapshot: entityFromData(
+            kind,
+            data,
+            campaignId,
+            objectId,
+            str(data.title),
+          ) as unknown as Record<string, unknown>,
+        };
+      }
+      return {
+        revision,
+        createdAt,
+        createdBy,
+        snapshot: data,
+      };
+    }
+    return {
+      revision,
+      createdAt,
+      createdBy,
+    };
+  });
 }
 
 export async function fetchPinnedObjectIds(

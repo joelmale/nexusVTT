@@ -9,10 +9,8 @@ import {
   isCampaignMood,
   loadLocalMood,
   LOCAL_STORAGE_MOOD_KEY,
-  readStoredMood,
   resolveCampaignMood,
   saveLocalMood,
-  writeStoredMood,
 } from './moodModel';
 
 describe('moodModel', () => {
@@ -105,17 +103,17 @@ describe('moodModel', () => {
         `${LOCAL_STORAGE_MOOD_KEY}:camp-a`,
       );
 
-      writeStoredMood('grimdark', 'camp-a');
-      writeStoredMood('feywild', 'camp-b');
+      saveLocalMood('grimdark', 'camp-a');
+      saveLocalMood('feywild', 'camp-b');
 
-      expect(readStoredMood('camp-a')).toBe('grimdark');
-      expect(readStoredMood('camp-b')).toBe('feywild');
-      expect(readStoredMood('camp-c')).toBeNull();
-      expect(readStoredMood()).toBeNull();
+      expect(loadLocalMood('camp-a')).toBe('grimdark');
+      expect(loadLocalMood('camp-b')).toBe('feywild');
+      expect(loadLocalMood('camp-c')).toBeNull();
+      expect(loadLocalMood()).toBeNull();
 
-      writeStoredMood(null, 'camp-a');
-      expect(readStoredMood('camp-a')).toBeNull();
-      expect(readStoredMood('camp-b')).toBe('feywild');
+      saveLocalMood(null, 'camp-a');
+      expect(loadLocalMood('camp-a')).toBeNull();
+      expect(loadLocalMood('camp-b')).toBe('feywild');
     });
 
     it('clears mood from localStorage when passed null', () => {

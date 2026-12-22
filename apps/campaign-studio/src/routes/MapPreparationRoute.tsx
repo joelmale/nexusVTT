@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { useCapabilityNotice } from '@/features/capability-notice';
 import { buildMapPreparationModel } from '@/features/map-preparation/buildMapPreparationModel';
@@ -20,6 +20,7 @@ import { createSceneTemplateFromMap } from '@/services/campaign-prep-api';
 
 function MapPreparationContent() {
   const { notifyCapability } = useCapabilityNotice();
+  const navigate = useNavigate();
   const { bundle, basePath, store } = useSectionBundle();
   const { mapId = '' } = useParams();
   const [searchParams] = useSearchParams();
@@ -87,7 +88,11 @@ function MapPreparationContent() {
       campaignId: String(bundle.campaignId),
       mapTitle: mapModel.title,
       assetId,
+      mapImagePath: mapModel.imagePath,
       pinLabel: selectedPin?.label,
+      grid: mapModel.grid,
+      lighting: mapModel.lighting,
+      fogPreset: { preset: mapModel.fogPreset },
     });
     await store.reload();
   };
@@ -108,6 +113,49 @@ function MapPreparationContent() {
       id: result.id ?? crypto.randomUUID(),
       title: name,
     };
+  };
+
+  const handleRenameMap = async (nextTitle: string) => {
+    if (!store.editable) return;
+    const result = await store.updateItem('campaign-map', model.id, {
+      title: nextTitle,
+    });
+    if (!result.ok) {
+      throw new Error(result.error ?? 'Could not rename map.');
+    }
+    await store.reload();
+  };
+
+  const handleDuplicateMap = async () => {
+    if (!store.editable) return;
+    const result = await store.addItem('campaign-map', {
+      title: `${model.title} (Copy)`,
+      imagePath: model.imagePath,
+      imageAssetRef: model.imageAssetRef,
+      dimensions: model.dimensions,
+      grid: model.grid,
+      lighting: model.lighting,
+      fogPreset: model.fogPreset,
+      pins: [],
+      layers: [],
+    });
+    if (!result.ok) {
+      throw new Error(result.error ?? 'Could not duplicate map.');
+    }
+    await store.reload();
+    if (result.id) {
+      navigate(`${basePath}/maps/${encodeURIComponent(result.id)}`);
+    }
+  };
+
+  const handleDeleteMap = async () => {
+    if (!store.editable) return;
+    const result = await store.removeItem('campaign-map', model.id);
+    if (!result.ok) {
+      throw new Error(result.error ?? 'Could not delete map.');
+    }
+    await store.reload();
+    navigate(`${basePath}/maps`);
   };
 
   return (
@@ -132,6 +180,9 @@ function MapPreparationContent() {
       onCapability={notifyCapability}
       onCreateLocation={store.editable ? handleCreateLocation : undefined}
       onCreateScene={handleCreateScene}
+      onDeleteMap={store.editable ? handleDeleteMap : undefined}
+      onDuplicateMap={store.editable ? handleDuplicateMap : undefined}
+      onRenameMap={store.editable ? handleRenameMap : undefined}
       onSave={store.editable ? handleSave : undefined}
     />
   );

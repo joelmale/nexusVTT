@@ -53,6 +53,7 @@ describeIntegration('Campaign Studio Publish Integration Smoke Test', () => {
 
     const dependencyResolver = new CampaignPrepDependencyResolver({
       campaignPrep: dbService.campaignPrep,
+      campaigns: dbService.campaigns,
       documentClient: null,
       getAssetManifest: () => ({
         assets: [],
@@ -579,6 +580,31 @@ describeIntegration('Campaign Studio Publish Integration Smoke Test', () => {
         text: 'Changed',
       }),
     ).rejects.toMatchObject({ code: 'conflict' });
+
+    // Completing the run still allows idempotent replay of the committed requestId
+    // while rejecting brand-new outcomes or conflicting payload text (CS-INT-12).
+    const completedActivation = await prep.updateSessionPlanActivationProgress({
+      activationId: restarted.activation.id,
+      campaignId: campaign.id,
+      expectedRevision: restarted.activation.revision,
+      status: 'completed',
+    });
+    expect(completedActivation.status).toBe('completed');
+    const fetchedCompleted = await prep.getActivation(
+      campaign.id,
+      restarted.activation.id,
+    );
+    expect(fetchedCompleted?.activation.status).toBe('completed');
+    expect(
+      await prep.recordStudioOutcome(campaign.id, user.id, outcome),
+    ).toEqual(saves[0]);
+    await expect(
+      prep.recordStudioOutcome(campaign.id, user.id, {
+        activationId: restarted.activation.id,
+        requestId: randomUUID(),
+        text: 'Brand new outcome after completion',
+      }),
+    ).rejects.toMatchObject({ code: 'inactive' });
     const notes = await prep.listObjects(campaign.id, { kind: 'inbox-note' });
     expect(notes).toHaveLength(1);
     expect((await prep.getRevision(notes[0].id, 1))?.data).toMatchObject({
@@ -695,5 +721,159 @@ describeIntegration('Campaign Studio Publish Integration Smoke Test', () => {
     );
     expect(persistedObject?.status).toBe('draft');
     expect(persistedObject?.currentRevision).toBe(1);
+  });
+
+  it('publishes cross-account co-DM handout and scene map assets and tracks campaign references (CS-INT-10)', async () => {
+    const owner = await dbService.users.createLocalUser(
+      `owner-cross-${randomUUID()}@nexusvtt.test`,
+      'SafePassword123!',
+      'Owner DM',
+    );
+    const coDm = await dbService.users.createLocalUser(
+      `codm-cross-${randomUUID()}@nexusvtt.test`,
+      'SafePassword123!',
+      'Co DM',
+    );
+    const campaign = await dbService.createCampaign(
+      owner.id,
+      'Cross-Account Prep',
+    );
+    await dbService.campaigns.addCampaignMember(
+      campaign.id,
+      coDm.id,
+      'co-dm',
+      owner.id,
+    );
+
+    const coDmMapAssetId = `map-${randomUUID()}`;
+    const coDmHandoutAssetId = `handout-${randomUUID()}`;
+    userAssetStore.set(`${coDm.id}:${coDmMapAssetId}`, {
+      category: 'maps',
+      fullImage: `/assets/user/${coDm.id}/${coDmMapAssetId}/harbor.png`,
+      id: coDmMapAssetId,
+      name: 'Co-DM Harbor Map',
+    });
+    userAssetStore.set(`${coDm.id}:${coDmHandoutAssetId}`, {
+      category: 'documents',
+      fullImage: `/assets/user/${coDm.id}/${coDmHandoutAssetId}/clue.txt`,
+      id: coDmHandoutAssetId,
+      name: 'Co-DM Clue',
+    });
+
+    const sceneId = randomUUID();
+    await authoringService.create({
+      campaignId: campaign.id,
+      kind: 'scene-template',
+      principalId: coDm.id,
+      requestId: randomUUID(),
+      data: {
+        id: sceneId,
+        campaignId: campaign.id,
+        schemaVersion: 1,
+        revision: 1,
+        name: 'Co-DM Scene',
+        backgroundAssetRef: { target: 'asset', assetId: coDmMapAssetId },
+        grid: {
+          enabled: true,
+          type: 'square',
+          size: 70,
+          offsetX: 0,
+          offsetY: 0,
+          snapToGrid: true,
+        },
+        lighting: {
+          enabled: true,
+          globalIllumination: false,
+          ambientLight: 0.4,
+          darkness: 0.5,
+        },
+        fogPreset: { mode: 'concealed', revealedShapes: [] },
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    });
+
+    expect(
+      await dbService.campaignPrep.isAssetReferencedInCampaign(
+        campaign.id,
+        coDmMapAssetId,
+      ),
+    ).toBe(true);
+    expect(
+      await dbService.campaignPrep.isAssetReferencedInCampaign(
+        campaign.id,
+        'unattached-secret-asset',
+      ),
+    ).toBe(false);
+
+    const planId = randomUUID();
+    const handoutStepId = randomUUID();
+    await authoringService.create({
+      campaignId: campaign.id,
+      kind: 'session-plan',
+      principalId: coDm.id,
+      requestId: randomUUID(),
+      data: {
+        id: planId,
+        campaignId: campaign.id,
+        schemaVersion: 1,
+        revision: 1,
+        title: 'Co-DM Plan',
+        status: 'draft',
+        dependencies: [
+          {
+            target: 'campaign-object',
+            campaignId: campaign.id,
+            id: sceneId,
+            revision: 1,
+          },
+          { target: 'asset', assetId: coDmHandoutAssetId },
+        ],
+        steps: [
+          {
+            id: randomUUID(),
+            type: 'activate-scene',
+            title: 'Co-DM Scene',
+            estimatedMinutes: 10,
+            visibility: 'players',
+            track: 'main',
+            sceneTemplateRef: {
+              target: 'campaign-object',
+              campaignId: campaign.id,
+              id: sceneId,
+              revision: 1,
+            },
+          },
+          {
+            id: handoutStepId,
+            type: 'share-handout',
+            title: 'Secret Clue',
+            estimatedMinutes: 5,
+            visibility: 'players',
+            track: 'main',
+            publicText: 'Meet beneath the lantern pier.',
+            assetRef: { target: 'asset', assetId: coDmHandoutAssetId },
+          },
+        ],
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      },
+    });
+
+    // Owner publishes plan that references co-DM's handout asset and scene template.
+    const ownerPublish = await publishingService.publish({
+      campaignId: campaign.id,
+      planId,
+      expectedRevision: 1,
+      principalId: owner.id,
+      requestId: randomUUID(),
+    });
+    expect(ownerPublish.published).toBe(true);
+    expect(
+      await dbService.campaignPrep.isAssetReferencedInCampaign(
+        campaign.id,
+        coDmHandoutAssetId,
+      ),
+    ).toBe(true);
   });
 });

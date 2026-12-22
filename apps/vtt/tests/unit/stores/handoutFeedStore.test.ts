@@ -60,6 +60,21 @@ describe('handoutFeedStore', () => {
     expect(handouts.filter((h) => h.id === 'c24')).toHaveLength(1);
   });
 
+  it('records publicText for immediate player spotlight without an asset url', () => {
+    recordRevealedHandout({
+      commandId: 'cmd-text',
+      title: 'Note',
+      publicText: 'Meet at the docks at midnight.',
+    });
+    const state = useHandoutFeedStore.getState();
+    expect(state.handouts[0]).toMatchObject({
+      id: 'cmd-text',
+      title: 'Note',
+      publicText: 'Meet at the docks at midnight.',
+    });
+    expect(state.spotlightId).toBe('cmd-text');
+  });
+
   it('opens and dismisses the spotlight', () => {
     useHandoutFeedStore.getState().openSpotlight('x');
     expect(useHandoutFeedStore.getState().spotlightId).toBe('x');

@@ -341,7 +341,7 @@
   margin: 0;
   padding: var(--studio-gap-md);
   background: var(--studio-surface-sunken);
-  color: var(--studio-text-on-chrome);
+  color: var(--studio-text);
   border-radius: 6px;
   font-family: monospace;
   font-size: 0.85rem;

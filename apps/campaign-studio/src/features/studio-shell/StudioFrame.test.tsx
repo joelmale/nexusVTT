@@ -193,4 +193,56 @@ describe('StudioFrame navigation', () => {
       screen.getByRole('button', { name: 'NPCs', current: 'page' }),
     ).toBeInTheDocument();
   });
+
+  it('renders VTT Home return link and manages mobile drawer focus & Escape restoration (CS-INT-06)', async () => {
+    const user = userEvent.setup();
+    const campaign = {
+      createdAt: '2026-09-27T12:00:00Z',
+      id: 'campaign-blank',
+      name: 'Blank Slate',
+      updatedAt: '2026-09-27T12:00:00Z',
+    };
+    const { container } = render(
+      <MemoryRouter initialEntries={['/campaigns/campaign-blank/overview']}>
+        <CampaignContext.Provider
+          value={{
+            ...campaignContext,
+            activeCampaign: campaign,
+            activeCampaignId: campaign.id,
+            campaigns: [campaign],
+            isDemoCampaign: false,
+          }}
+        >
+          <StudioNavigationProvider>
+            <StudioFrame onCapability={vi.fn()}>
+              <LocationProbe />
+            </StudioFrame>
+          </StudioNavigationProvider>
+        </CampaignContext.Provider>
+      </MemoryRouter>,
+    );
+
+    const vttLink = screen.getByRole('link', { name: 'VTT Home' });
+    expect(vttLink).toHaveAttribute(
+      'href',
+      '/campaign-home?campaignId=campaign-blank',
+    );
+
+    const menuButton = screen.getByRole('button', {
+      name: 'Open campaign navigation',
+    });
+    await user.click(menuButton);
+
+    const dialog = screen.getByRole('dialog', { name: 'Campaign navigation' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    const background = container.querySelector('[aria-hidden="true"]');
+    expect(background).toBeTruthy();
+
+    await user.keyboard('{Escape}');
+    expect(
+      screen.queryByRole('dialog', { name: 'Campaign navigation' }),
+    ).toBeNull();
+    expect(document.activeElement).toBe(menuButton);
+  });
 });

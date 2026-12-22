@@ -15,7 +15,7 @@ import type { CampaignFixtureBundle } from '../demo/fixture-registry/types';
  * - session plans: revision 1, never edited, every readiness item open
  * - acts: planned
  * - quests: not started, no resolution; objectives pending
- * - clues: unresolved
+ * - clues & secrets: unresolved / unrevealed, no revealed session
  * - handouts and notes: hidden from players (nothing has been shared yet)
  *
  * Curated overview data (`nextSession`, `activity`) is never cloned; a real
@@ -67,6 +67,15 @@ export function prepareFixtureForClone(
       status: 'pending',
     })),
     clues: fixture.clues.map((clue) => ({ ...clue, status: 'unresolved' })),
+    ...(fixture.secrets
+      ? {
+          secrets: fixture.secrets.map((secret) => {
+            const rest = { ...secret, revealed: false };
+            delete rest.revealedInSessionId;
+            return rest;
+          }),
+        }
+      : {}),
     handouts: fixture.handouts.map((handout) => ({
       ...handout,
       visibility: 'dm-only',

@@ -13,6 +13,13 @@ const API_BASE_URL = import.meta.env.DEV
 export interface ActivePlanResponse {
   activation: SessionPlanActivation;
   plan: SessionPlan;
+  latestPublishedRevision?: number;
+}
+
+export interface ActiveActivationSummary {
+  activation: SessionPlanActivation;
+  planTitle: string | null;
+  latestPublishedRevision: number | null;
 }
 
 export class CampaignPrepRequestError extends Error {
@@ -94,6 +101,51 @@ export class CampaignPrepClient {
     }
 
     return (await res.json()) as ActivePlanResponse;
+  }
+
+  async getSessionPlanActivation(
+    campaignId: string,
+    activationId: string,
+  ): Promise<ActivePlanResponse | null> {
+    const res = await fetch(
+      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/session-plans/activations/${encodeURIComponent(activationId)}`,
+      {
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => 'Request failed');
+      throw new Error(
+        `Failed to fetch session plan activation (${res.status}): ${errorText}`,
+      );
+    }
+    return (await res.json()) as ActivePlanResponse;
+  }
+
+  async listActiveSessionPlanActivations(
+    campaignId: string,
+  ): Promise<ActiveActivationSummary[]> {
+    const res = await fetch(
+      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/session-plans/activations`,
+      {
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      },
+    );
+    if (!res.ok) {
+      const errorText = await res.text().catch(() => 'Request failed');
+      throw new Error(
+        `Failed to list active session plan runs (${res.status}): ${errorText}`,
+      );
+    }
+    const data = (await res.json()) as {
+      activations?: ActiveActivationSummary[];
+    };
+    return data.activations ?? [];
   }
 
   /**
@@ -203,9 +255,16 @@ export class CampaignPrepClient {
   async getCampaignEntry(
     campaignId: string,
     entryId: string,
+    revision?: number,
   ): Promise<CampaignEntryResponse> {
+    const query =
+      typeof revision === 'number' &&
+      Number.isSafeInteger(revision) &&
+      revision >= 1
+        ? `?revision=${revision}`
+        : '';
     const res = await fetch(
-      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(entryId)}`,
+      `${this.baseUrl}/api/campaigns/${encodeURIComponent(campaignId)}/prep/objects/${encodeURIComponent(entryId)}${query}`,
       {
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
@@ -214,6 +273,11 @@ export class CampaignPrepClient {
 
     if (!res.ok) {
       const errorText = await res.text().catch(() => 'Request failed');
+      if (res.status === 404 && query) {
+        throw new Error(
+          `Pinned revision r${revision} of this campaign entry is unavailable. View latest in Studio before re-publishing.`,
+        );
+      }
       throw new Error(
         `Failed to fetch campaign entry (${res.status}): ${errorText}`,
       );

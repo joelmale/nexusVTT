@@ -17,7 +17,19 @@
 
 .header h2 {
   font-size: 17px;
-  margin: 3px 0 0;
+  margin: 4px 0 0;
+}
+
+.headerBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.metaRow {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .kind {
@@ -25,6 +37,29 @@
   font-size: 10px;
   font-weight: 700;
   text-transform: uppercase;
+}
+
+.pinnedBadge {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  border-radius: 4px;
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+}
+
+.studioLink {
+  align-items: center;
+  color: var(--text-secondary);
+  display: inline-flex;
+  font-size: 11px;
+  gap: 4px;
+  text-decoration: underline;
+}
+
+.studioLink:hover {
+  color: var(--text-primary);
 }
 
 .content {

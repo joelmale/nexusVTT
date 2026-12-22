@@ -25,14 +25,33 @@ const resolveProductUrl = (
     : baseUrl.toString();
 };
 
-export const getCampaignStudioUrl = (): string =>
-  resolveProductUrl(
+export const buildCampaignStudioUrl = (
+  campaignId: string,
+  section = 'overview',
+): string => {
+  const normalizedSection = section.replace(/^\/+/, '') || 'overview';
+  return resolveProductUrl(
     import.meta.env.VITE_CODEX_DM_URL ||
       import.meta.env.VITE_CODEX_URL ||
       (import.meta.env.DEV ? 'http://localhost:3003' : '/codex-dm/'),
-    '',
+    `campaigns/${encodeURIComponent(campaignId)}/${normalizedSection}`,
     '/codex-dm/',
   );
+};
+
+export const getCampaignStudioUrl = (
+  campaignId?: string,
+  section = 'overview',
+): string =>
+  campaignId
+    ? buildCampaignStudioUrl(campaignId, section)
+    : resolveProductUrl(
+        import.meta.env.VITE_CODEX_DM_URL ||
+          import.meta.env.VITE_CODEX_URL ||
+          (import.meta.env.DEV ? 'http://localhost:3003' : '/codex-dm/'),
+        '',
+        '/codex-dm/',
+      );
 
 export const getCharacterForgeUrl = (): string =>
   resolveProductUrl(

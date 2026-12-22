@@ -93,7 +93,7 @@
 
 .quickToggleBtn {
   align-items: center;
-  background: var(--studio-chrome);
+  background: var(--studio-surface-muted);
   border: 1px solid var(--studio-border);
   border-radius: var(--studio-radius-control);
   color: var(--studio-text-muted);
@@ -130,7 +130,7 @@
 }
 
 .statItem {
-  background: var(--studio-chrome);
+  background: var(--studio-surface-muted);
   border: 1px solid var(--studio-border);
   border-radius: var(--studio-radius-control);
   display: flex;
@@ -178,7 +178,7 @@
 }
 
 .mechanicsText {
-  background: var(--studio-chrome);
+  background: var(--studio-surface-muted);
   border-left: 3px solid var(--studio-gold);
   border-radius: 0 var(--studio-radius-control) var(--studio-radius-control) 0;
   padding: 10px 14px;
@@ -258,7 +258,7 @@
 }
 
 .playerNameTag {
-  background: var(--studio-chrome);
+  background: var(--studio-surface-muted);
   border-left: 3px solid var(--studio-gold);
   border-radius: var(--studio-radius-sm);
   color: var(--studio-text-secondary);

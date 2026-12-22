@@ -148,6 +148,39 @@ function pendingPatch(session: Session): Draft {
   return session.toPatch(session.draft, session.savedBase ?? session.initial);
 }
 
+function findEntityInBundle(
+  bundle: ReturnType<typeof useSectionBundle>['bundle'],
+  kind: EditableKind,
+  id: string,
+): Draft | undefined {
+  const listByKind: Partial<Record<EditableKind, readonly unknown[] | undefined>> = {
+    npc: bundle.npcs,
+    faction: bundle.factions,
+    quest: bundle.quests,
+    location: bundle.locations,
+    session: bundle.sessions,
+    act: bundle.acts,
+    encounter: bundle.encounters,
+    'party-member': bundle.campaign.playerCharacters,
+    'homebrew-monster': bundle.homebrewMonsters,
+    'custom-creature': bundle.homebrewMonsters,
+    item: bundle.items,
+    'campaign-map': bundle.maps,
+    note: bundle.notes,
+    handout: bundle.handouts,
+    'handout-folder': bundle.folders,
+    secret: bundle.secrets,
+    'inbox-note': bundle.inboxNotes,
+  };
+  const found = listByKind[kind]?.find(
+    (entry): entry is Draft =>
+      typeof entry === 'object' &&
+      entry !== null &&
+      (entry as Draft).id === id,
+  );
+  return found;
+}
+
 /**
  * Detail-pane scaffold: heading + Edit/Done + autosave. In edit mode every
  * field commits when it loses focus (see `useEditableCommit` for controls that
@@ -484,11 +517,19 @@ export function EditableSection({
   else if (dirty) status = 'Unsaved changes';
   else if (state === 'saved') status = 'Saved';
 
+  const [pinError, setPinError] = useState<string>();
   const isPinned = pinned ?? Boolean(bundle.pinnedObjectIds?.includes(id));
   const handleTogglePin =
     onTogglePin ??
     (store.editable && store.togglePin
-      ? () => void store.togglePin?.(id)
+      ? () => {
+          setPinError(undefined);
+          void store.togglePin?.(id).then((res) => {
+            if (!res.ok) {
+              setPinError(res.error || 'Could not update pin.');
+            }
+          });
+        }
       : undefined);
 
   const playerViewValue = useMemo(
@@ -496,8 +537,9 @@ export function EditableSection({
       isPlayerView: playerView,
       setPlayerView: updatePlayerView,
       togglePlayerView: () => updatePlayerView((prev) => !prev),
+      bannerHoisted: contextPlayerView.bannerHoisted,
     }),
-    [playerView, updatePlayerView],
+    [playerView, updatePlayerView, contextPlayerView.bannerHoisted],
   );
 
   return (
@@ -513,11 +555,6 @@ export function EditableSection({
             ? playerHeaderExtras
             : headerExtras}
           <div className={styles.actions}>
-            {editing && status ? (
-              <span className={styles.status} role="status">
-                {status}
-              </span>
-            ) : null}
             {allowPlayerView && !editing ? <PlayerViewToggle /> : null}
             {handleTogglePin && !playerView && !editing ? (
               <button
@@ -571,6 +608,12 @@ export function EditableSection({
             ) : null}
           </div>
         </header>
+        {pinError ? <p role="alert">{pinError}</p> : null}
+        {editing ? (
+          <div className={styles.statusBar} role="status">
+            {status ?? ''}
+          </div>
+        ) : null}
         <SaveBanner error={error} state={state === 'error' ? state : 'idle'} />
         {!playerView && state === 'error' && (
           <p>
@@ -595,7 +638,7 @@ export function EditableSection({
             onReload={() => void reloadLatest()}
           />
         ) : null}
-        {playerView ? (
+        {playerView && !contextPlayerView.bannerHoisted ? (
           <PlayerViewBanner onExit={() => updatePlayerView(false)} />
         ) : null}
         {editing ? (
@@ -627,13 +670,24 @@ export function EditableSection({
           children
         )}
         <RevisionHistoryModal
-          currentDraft={draft}
+          currentDraft={(() => {
+            const canonical = findEntityInBundle(bundle, kind, id);
+            if (!canonical) return draft;
+            return editing
+              ? { ...canonical, ...toPatch(draft, initialDraft) }
+              : canonical;
+          })()}
           isOpen={historyOpen}
           kind={kind}
           objectId={id}
           onClose={() => setHistoryOpen(false)}
           onRestore={(restored) => {
-            setDraft(restored);
+            if (findEntityInBundle(bundle, kind, id)) {
+              setEditing(false);
+              setDirty(false);
+            } else {
+              setDraft(restored);
+            }
           }}
           title={typeof heading === 'string' ? heading : 'this item'}
         />

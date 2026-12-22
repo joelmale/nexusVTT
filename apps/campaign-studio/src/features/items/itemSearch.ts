@@ -103,10 +103,10 @@ export function parseItemQuery(rawQuery: string): ParsedItemQuery {
   for (const part of parts) {
     const lower = part.toLowerCase();
 
-    // Rarity operator: rarity:rare or r:rare
-    const rarityMatch = /^(?:rarity|r):([a-z_]+)$/.exec(lower);
+    // Rarity operator: rarity:rare or rarity:very-rare or r:rare
+    const rarityMatch = /^(?:rarity|r):([a-z_-]+)$/.exec(lower);
     if (rarityMatch) {
-      rarity = rarityMatch[1].replace('-', '_');
+      rarity = rarityMatch[1].replace(/[-\s]+/g, '_');
       continue;
     }
 
@@ -272,8 +272,10 @@ export function searchItems<T extends SearchableItemLike>(
   for (const item of items) {
     // 1. Filter by operator criteria
     if (parsed.rarity) {
-      const itemRarity = String(item.rarity).toLowerCase();
-      if (!itemRarity.includes(parsed.rarity)) {
+      const itemRarity = String(item.rarity)
+        .toLowerCase()
+        .replace(/[-\s]+/g, '_');
+      if (itemRarity !== parsed.rarity) {
         continue;
       }
     }

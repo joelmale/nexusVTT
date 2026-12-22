@@ -1,3 +1,5 @@
+import type { MapSettings } from '@nexus/game-contracts';
+
 export type LibraryObjectType =
   'scene' | 'encounter' | 'npc' | 'lore' | 'handout';
 
@@ -25,6 +27,7 @@ export interface SessionStepViewModel {
   objectId?: string;
   sceneTemplateId?: string;
   mapId?: string;
+  mapSettings?: MapSettings;
   mapAssetId?: string;
   mapImagePath?: string;
   id: string;

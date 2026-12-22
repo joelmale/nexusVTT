@@ -483,7 +483,10 @@ app.get('/user/:userId/assets', async (req, res) => {
   if (!/^[a-zA-Z0-9-]+$/.test(userId))
     return res.status(400).json({ error: 'Invalid userId' });
   const manifest = await getUserManifest(userId);
-  setCacheHeaders(res, 60, false);
+  res.set({
+    'Cache-Control': 'private, no-store',
+    Vary: 'Accept-Encoding',
+  });
   res.json({ assets: manifest.assets });
 });
 

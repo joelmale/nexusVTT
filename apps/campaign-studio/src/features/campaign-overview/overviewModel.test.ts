@@ -11,11 +11,12 @@ import { buildOverviewModel, pickUpcomingSession } from './overviewModel';
 const bundles = listFixtureBundles('test');
 
 describe('buildOverviewModel', () => {
-  it('covers all five example campaigns', () => {
+  it('covers all six example campaigns', () => {
     expect(bundles.map((bundle) => bundle.slug).sort()).toEqual([
       'ashes-of-veyra',
       'crown-of-cinders',
       'lanterns-of-mourningfen',
+      'silent-night-deadly-audit',
       'stars-below-kharad',
       'tides-of-betrayal',
     ]);

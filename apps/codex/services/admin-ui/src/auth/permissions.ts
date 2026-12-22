@@ -39,6 +39,8 @@ export const ACTION_PERMISSIONS = {
   publishRules: ['rules:publish'],
   // Control plane
   viewAudit: ['audit:read'],
+  viewUsers: ['users:read'],
+  manageUsers: ['users:manage'],
   manageAdmins: ['admins:manage'],
   manageSettings: ['codex:settings'],
 } as const satisfies Record<string, readonly Permission[]>

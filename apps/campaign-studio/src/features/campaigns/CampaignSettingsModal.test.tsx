@@ -369,4 +369,35 @@ describe('CampaignSettingsModal (CS-11 & CS-15)', () => {
     expect(screen.queryByRole('button', { name: 'Save Changes' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Delete Campaign' })).toBeNull();
   });
+
+  it('sends empty string description when description is cleared (CSA-05)', async () => {
+    const user = userEvent.setup();
+    const reload = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(campaignApi.updateCampaign).mockResolvedValueOnce(undefined);
+
+    render(
+      <MemoryRouter>
+        <CampaignContext.Provider value={createMockCampaignContext({ reload })}>
+          <CampaignSettingsModal
+            campaign={mockCampaign}
+            isOpen={true}
+            onClose={vi.fn()}
+          />
+        </CampaignContext.Provider>
+      </MemoryRouter>,
+    );
+
+    const descInput = screen.getByRole('textbox', { name: /Description/i });
+    await user.clear(descInput);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+
+    await waitFor(() => {
+      expect(campaignApi.updateCampaign).toHaveBeenCalledWith(
+        'camp-settings-test',
+        expect.objectContaining({
+          description: '',
+        }),
+      );
+    });
+  });
 });

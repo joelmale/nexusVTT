@@ -97,6 +97,8 @@ when it is missing, and control-api refuses to start without it.
 | `codex:settings`  | Read and change the extraction LLM routing and the DeepSeek API key (`platform_admin` only; setting or removing the key needs recent authentication) |
 | `audit:read`      | Read the audit log                                                   |
 | `admins:manage`   | Grant and revoke roles                                               |
+| `users:read`      | List users, search/filter accounts, and view ownership/session impact counts |
+| `users:manage`    | Create local users, edit profiles, suspend/reactivate accounts, revoke sessions, reset local passwords, and permanently delete users (recent auth required) |
 | `ops:read`        | Read the operations summary                                          |
 | `assets:read`     | Browse, preview, and inspect library assets, jobs, and integrity; delete preview |
 | `assets:write`    | Upload, edit metadata, regenerate derivatives, quarantine, restore, start jobs |
@@ -109,10 +111,10 @@ when it is missing, and control-api refuses to start without it.
 | ---------------- | ------------------------------------------------------------------------------- |
 | `platform_admin` | all                                                                             |
 | `content_editor` | `codex:read`, `codex:write`, `assets:read`, `assets:write`, `rules:read`, `rules:write` |
-| `operator`       | `codex:read`, `codex:operate`, `audit:read`, `ops:read`, `assets:read`          |
-| `auditor`        | `codex:read`, `audit:read`, `ops:read`, `assets:read`, `rules:read`             |
+| `operator`       | `codex:read`, `codex:operate`, `audit:read`, `users:read`, `ops:read`, `assets:read` |
+| `auditor`        | `codex:read`, `audit:read`, `users:read`, `ops:read`, `assets:read`, `rules:read` |
 
-`codex:delete`, `codex:maintain` index operations, `admins:manage`, setting or
+`codex:delete`, `codex:maintain` index operations, `admins:manage`, `users:manage`, setting or
 removing the DeepSeek key (`codex:settings`), asset
 permanent delete, and rules publish/rollback/archive/unarchive also require
 **recent authentication**: a Google login within the last 10 minutes.
@@ -153,6 +155,13 @@ Otherwise the API returns `401` with `{"error":"reauth_required"}`.
 | `GET /administrators`                             | `admins:manage` | Users with active roles                           |
 | `POST /administrators/grants`                     | `admins:manage` | `{ email, role }`; recent auth                    |
 | `POST /administrators/revocations`                | `admins:manage` | `{ userId, role }`; recent auth; cannot remove the last `platform_admin` |
+| `GET /users`                                      | `users:read`    | Paged user list with `search`, `provider`, and `status` filters |
+| `GET /users/:userId`                              | `users:read`    | User detail plus ownership and active session counts via `control_user_impact_counts` |
+| `POST /users`                                     | `users:manage`  | Create a local-password account; recent auth; optional generated password returned once |
+| `PATCH /users/:userId`                            | `users:manage`  | Edit profile or suspend/reactivate; recent auth; blocks self-deactivation and last `platform_admin`; revokes sessions on suspend |
+| `POST /users/:userId/revoke-sessions`             | `users:manage`  | Force sign-out from VTT and admin sessions; recent auth |
+| `POST /users/:userId/reset-password`              | `users:manage`  | Reset local-account password (PBKDF2-SHA512) and revoke sessions; recent auth |
+| `DELETE /users/:userId`                           | `users:manage`  | Permanently delete user after email/UUID confirmation; recent auth; blocks self-delete and last `platform_admin` |
 | `GET /operations/summary`                         | `ops:read`      | Status page data, see below                       |
 | `* /codex/<path>`                                 | per allowlist   | Explicit allowlist, see below                     |
 | `POST /codex/documents/upload`                    | `codex:write`   | Server-side document upload, see below            |
@@ -305,9 +314,12 @@ critical-first, at most 50. Runbook links point at the public docs site.
 
 ### Data model (VTT PostgreSQL)
 
-Migration file:
-`apps/vtt/server/migrations/2026-09-24-add-control-plane-identity.sql`.
-It is idempotent and applied by the operator before `control-api` starts.
+Migration files:
+`apps/vtt/server/migrations/2026-09-24-add-control-plane-identity.sql` and
+`apps/vtt/server/migrations/2026-12-21-add-control-plane-user-management.sql`
+(least-privilege user management grants plus `SECURITY DEFINER` helpers
+`control_user_impact_counts` and `control_revoke_user_vtt_sessions`).
+They are idempotent and applied by the operator before `control-api` starts.
 
 ```text
 user_roles         id, user_id -> users(id), role (check), granted_by, granted_at,

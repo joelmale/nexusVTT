@@ -8,7 +8,7 @@ export interface NavItem {
 }
 
 export interface NavGroup {
-  id: 'documents' | 'rules' | 'assets' | 'operations' | 'settings' | 'audit' | 'administrators'
+  id: 'documents' | 'rules' | 'assets' | 'operations' | 'settings' | 'audit' | 'users' | 'administrators'
   label: string
   /** Permission needed to see the group (a UI hint; control-api decides). */
   action: AdminAction
@@ -69,6 +69,12 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Audit',
     action: 'viewAudit',
     items: [{ path: '/audit', label: 'Audit log' }],
+  },
+  {
+    id: 'users',
+    label: 'Users',
+    action: 'viewUsers',
+    items: [{ path: '/users', label: 'Users', match: '/users/' }],
   },
   {
     id: 'administrators',

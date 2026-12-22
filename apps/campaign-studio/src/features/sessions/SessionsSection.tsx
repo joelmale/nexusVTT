@@ -80,6 +80,7 @@ function SessionDetail({
   onExportSession: (session: SessionItem) => void;
 }) {
   const { bundle, basePath, store } = useSectionBundle();
+  const [statusError, setStatusError] = useState<string>();
   const act = bundle.acts.find((entry) => entry.id === session.actId);
   const readiness = readinessOf(session);
   const facts: Array<[string, string]> = [];
@@ -93,8 +94,13 @@ function SessionDetail({
   const handleStatusChange = async (
     nextStatus: 'draft' | 'planned' | 'complete',
   ) => {
-    if (store?.editable) {
-      await store.updateItem('session', session.id, { status: nextStatus });
+    if (!store?.editable) return;
+    setStatusError(undefined);
+    const result = await store.updateItem('session', session.id, {
+      status: nextStatus,
+    });
+    if (!result.ok) {
+      setStatusError(result.error || 'Could not update session status.');
     }
   };
 
@@ -129,6 +135,11 @@ function SessionDetail({
             </select>
           ) : null}
         </div>
+        {statusError ? (
+          <p className={styles.readiness} role="alert">
+            {statusError}
+          </p>
+        ) : null}
       </header>
 
       {facts.length > 0 ? (
@@ -197,9 +208,9 @@ function SessionDetail({
               </button>
             </div>
           </>
-        ) : canPlan ? (
+        ) : (
           <>
-            <p className={styles.readiness}>No run sheet yet.</p>
+            {canPlan ? <p className={styles.readiness}>No run sheet yet.</p> : null}
             <div
               style={{
                 display: 'flex',
@@ -208,14 +219,16 @@ function SessionDetail({
                 flexWrap: 'wrap',
               }}
             >
-              <button
-                className={styles.primary}
-                onClick={() => onPlanSession(session)}
-                type="button"
-                data-testid={`plan-this-session-btn-${session.id}`}
-              >
-                Plan this session
-              </button>
+              {canPlan ? (
+                <button
+                  className={styles.primary}
+                  onClick={() => onPlanSession(session)}
+                  type="button"
+                  data-testid={`plan-this-session-btn-${session.id}`}
+                >
+                  Plan this session
+                </button>
+              ) : null}
               <button
                 className={styles.secondary}
                 onClick={() => onExportSession(session)}
@@ -227,7 +240,7 @@ function SessionDetail({
               </button>
             </div>
           </>
-        ) : null}
+        )}
       </section>
 
       <RelatedGroups
@@ -272,7 +285,9 @@ export function SessionsSection() {
     setExportingSession(null);
   };
 
-  const planAction = model.canPlan ? (
+  const canPlanSessions = model.canPlan && Boolean(store.editable);
+
+  const planAction = canPlanSessions ? (
     <button
       className={styles.secondary}
       onClick={() => handleOpenPlanner()}
@@ -333,7 +348,7 @@ export function SessionsSection() {
         detail={
           selected ? (
             <SessionDetail
-              canPlan={model.canPlan}
+              canPlan={canPlanSessions}
               onExportSession={handleOpenExport}
               onPlanSession={handleOpenPlanner}
               session={selected}
@@ -373,7 +388,7 @@ export function SessionsSection() {
         summary={
           fallback ? (
             <SessionDetail
-              canPlan={model.canPlan}
+              canPlan={canPlanSessions}
               onExportSession={handleOpenExport}
               onPlanSession={handleOpenPlanner}
               session={fallback}

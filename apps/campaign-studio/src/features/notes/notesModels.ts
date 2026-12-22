@@ -6,6 +6,11 @@ import type {
 } from '@/demo/fixture-registry';
 
 export type ShareMode = 'none' | 'all' | 'selected';
+export type NoteAudienceStatus =
+  | 'private'
+  | 'selected-unbroadcast'
+  | 'ready'
+  | 'sent';
 
 type AnchorSource = Pick<CampaignFixtureBundle, 'sessions' | 'sceneTemplates'>;
 
@@ -92,6 +97,30 @@ export function isShared(note: Pick<CampaignNote, 'audience'>): boolean {
   return note.audience !== 'none';
 }
 
+export function noteAudienceStatus(
+  note: Pick<CampaignNote, 'audience'> & { sentToRoom?: boolean },
+): NoteAudienceStatus {
+  if (note.audience === 'none') return 'private';
+  if (note.sentToRoom) return 'sent';
+  if (Array.isArray(note.audience) && note.audience.length > 0) {
+    return 'selected-unbroadcast';
+  }
+  return 'ready';
+}
+
+export function audienceStatusLabel(status: NoteAudienceStatus): string {
+  switch (status) {
+    case 'sent':
+      return 'Sent to this room';
+    case 'ready':
+      return 'Ready for reveal';
+    case 'selected-unbroadcast':
+      return 'Audience selected (table broadcast unavailable)';
+    default:
+      return 'Private';
+  }
+}
+
 export function shareMode(audience: NoteAudience): ShareMode {
   if (audience === 'all') return 'all';
   return Array.isArray(audience) && audience.length > 0 ? 'selected' : 'none';
@@ -112,12 +141,12 @@ export function audienceSummary(
   audience: NoteAudience,
   characters: ReadonlyArray<{ id: string; name: string }>,
 ): string {
-  if (audience === 'all') return 'Shared with all players';
+  if (audience === 'all') return 'Audience: all players';
   if (Array.isArray(audience) && audience.length > 0) {
     const names = audience.map(
       (id) => characters.find((character) => character.id === id)?.name ?? id,
     );
-    return `Shared with ${names.join(', ')}`;
+    return `Audience: ${names.join(', ')}`;
   }
   return 'Private (DM only)';
 }
@@ -138,6 +167,8 @@ export interface NoteRow {
   preview: string;
   anchorLabel: string;
   shared: boolean;
+  audienceStatus: NoteAudienceStatus;
+  audienceStatusLabel: string;
 }
 
 export interface NotesModel {
@@ -192,13 +223,18 @@ export function buildNotesModel(
         note.body.toLowerCase().includes(needle)
       );
     })
-    .map((note) => ({
-      id: note.id,
-      title: note.title,
-      preview: bodyPreview(note.body),
-      anchorLabel: anchorShortLabel(bundle, note.anchor),
-      shared: isShared(note),
-    }));
+    .map((note) => {
+      const audienceStatus = noteAudienceStatus(note);
+      return {
+        id: note.id,
+        title: note.title,
+        preview: bodyPreview(note.body),
+        anchorLabel: anchorShortLabel(bundle, note.anchor),
+        shared: isShared(note),
+        audienceStatus,
+        audienceStatusLabel: audienceStatusLabel(audienceStatus),
+      };
+    });
   return {
     total: query.isPlayerView
       ? bundle.notes.filter(
