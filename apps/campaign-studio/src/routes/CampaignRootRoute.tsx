@@ -1,15 +1,22 @@
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 
 import { useCampaignContext } from '@/features/campaigns/CampaignContext';
 
 export function CampaignRootRoute() {
   const { campaigns, lastValidCampaignId, state } = useCampaignContext();
+  const location = useLocation();
 
   if (state === 'loading') {
     return <main aria-busy="true">Loading campaigns…</main>;
   }
   if (state !== 'ready' || campaigns.length === 0) {
-    return <Navigate replace to="/campaigns" />;
+    const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+    const attempted = `${base}${location.pathname}${location.search}${location.hash}`;
+    const search =
+      state === 'authentication-required' && attempted
+        ? `?returnTo=${encodeURIComponent(attempted)}`
+        : '';
+    return <Navigate replace to={`/campaigns${search}`} />;
   }
 
   const campaignId = campaigns.some(

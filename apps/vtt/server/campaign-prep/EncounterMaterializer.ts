@@ -9,6 +9,7 @@ import type {
 
 import type { LibraryObjectRepository } from '../repositories/LibraryObjectRepository.js';
 import type { CampaignPrepRepository } from '../repositories/CampaignPrepRepository.js';
+import type { CampaignRepository } from '../repositories/CampaignRepository.js';
 
 /**
  * Turns an authored prep `encounter` into the library definitions the
@@ -64,6 +65,7 @@ export interface MaterializedEncounter {
 
 type Repositories = {
   campaignPrep: Pick<CampaignPrepRepository, 'getObject' | 'getRevision'>;
+  campaigns?: Pick<CampaignRepository, 'getCampaignById'>;
   libraryObjects: Pick<
     LibraryObjectRepository,
     'getObjectById' | 'getRevision' | 'createObject' | 'addRevision'
@@ -192,10 +194,18 @@ function extractEncounterFields(data: unknown): Record<string, unknown> {
   };
 }
 
-function readEncounterOptions(data: unknown): EncounterOptions {
+function readEncounterOptions(
+  data: unknown,
+  fallbackEdition: EncounterEdition = '2014',
+): EncounterOptions {
   const fields = extractEncounterFields(data);
   const rawEdition = fields.edition ?? fields.ruleset;
-  const edition: EncounterEdition = rawEdition === '2024' ? '2024' : '2014';
+  const edition: EncounterEdition =
+    rawEdition === '2024'
+      ? '2024'
+      : rawEdition === '2014'
+        ? '2014'
+        : fallbackEdition;
   const hpPolicy = VALID_HP_POLICIES.has(fields.hpPolicy as EncounterHpPolicy)
     ? (fields.hpPolicy as EncounterHpPolicy)
     : undefined;
@@ -341,8 +351,14 @@ export class EncounterMaterializer {
         'The encounter has no monsters to deploy',
       );
     }
+    const campaign = this.db.campaigns?.getCampaignById
+      ? await this.db.campaigns.getCampaignById(request.campaignId)
+      : null;
+    const campaignEdition: EncounterEdition =
+      campaign?.edition === '2024' ? '2024' : '2014';
     const { edition, hpPolicy, initiativePolicy } = readEncounterOptions(
       revision?.data,
+      campaignEdition,
     );
     const ruleset = buildRuleset(edition);
 
@@ -543,10 +559,9 @@ export class EncounterMaterializer {
     },
     request: MaterializeEncounterRequest,
   ): void {
-    if (
-      existing.campaignId !== request.campaignId ||
-      existing.ownerId !== request.principalId
-    ) {
+    // Co-DMs alternate materializing and republishing the same campaign encounter.
+    // Route-level campaignRoleGuard enforces caller DM/co-DM membership for campaignId.
+    if (existing.campaignId !== request.campaignId || existing.isArchived) {
       throw new EncounterMaterializationError(
         'forbidden',
         'A library object with this id belongs to another campaign',

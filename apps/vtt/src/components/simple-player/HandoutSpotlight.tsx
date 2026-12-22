@@ -26,7 +26,10 @@ export const HandoutSpotlight: React.FC<HandoutSpotlightProps> = ({
     };
   }, []);
   const [content, setContent] = useState<{ url: string; text: string }>();
-  const textUrl = handout.url?.endsWith('.txt') ? handout.url : undefined;
+  const textUrl =
+    !handout.publicText && handout.url?.endsWith('.txt')
+      ? handout.url
+      : undefined;
   useEffect(() => {
     if (!textUrl) return;
     const controller = new AbortController();
@@ -69,7 +72,9 @@ export const HandoutSpotlight: React.FC<HandoutSpotlightProps> = ({
           <X size={24} aria-hidden="true" />
         </button>
       </header>
-      {textUrl ? (
+      {handout.publicText ? (
+        <div className={styles.text}>{handout.publicText}</div>
+      ) : textUrl ? (
         <div className={styles.text}>
           {content?.url === textUrl ? content.text : 'Loading handout…'}
         </div>

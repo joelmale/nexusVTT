@@ -363,4 +363,76 @@ describe('CampaignOverview panels', () => {
     await user.click(archiveItemAgain);
     expect(mockRemoveItem).toHaveBeenCalledWith('quest', firstQuest.id);
   });
+
+  it('archives secrets as secret kind and surfaces SaveResult alerts when archive fails (CSA-09)', async () => {
+    const user = userEvent.setup();
+    const secretBundle = {
+      ...bundle,
+      clues: [],
+      secrets: [
+        {
+          id: 'secret-overview-1',
+          campaignId: bundle.campaign.id,
+          text: 'Hidden vault code',
+          attachedTo: [],
+          revealed: false,
+        },
+      ],
+    };
+    const mockRemoveItem = vi
+      .fn()
+      .mockResolvedValue({ ok: false, error: 'Archive denied' });
+    const mockStore = {
+      ...createReadOnlyStore(secretBundle),
+      editable: true,
+      removeItem: mockRemoveItem,
+    };
+    render(
+      <MemoryRouter>
+        <SectionContext.Provider
+          value={{
+            basePath: `/demo/${SLUG}`,
+            bundle: secretBundle,
+            store: mockStore,
+          }}
+        >
+          <CampaignOverview />
+        </SectionContext.Provider>
+      </MemoryRouter>,
+    );
+    const clueBtn = screen.getByRole('button', {
+      name: /More actions for Hidden vault code/i,
+    });
+    await user.click(clueBtn);
+    await user.click(screen.getByRole('menuitem', { name: 'Archive' }));
+    expect(mockRemoveItem).toHaveBeenCalledWith('secret', 'secret-overview-1');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Archive denied',
+    );
+  });
+
+  it('opens PartyMemberModal when ?party=<id> is in the URL (CSA-56)', async () => {
+    const firstPc = bundle.campaign.playerCharacters[0]!;
+    const mockStore = {
+      ...createReadOnlyStore(bundle),
+      editable: true,
+    };
+    render(
+      <MemoryRouter
+        initialEntries={[`/demo/${SLUG}/overview?party=${firstPc.id}`]}
+      >
+        <SectionContext.Provider
+          value={{
+            basePath: `/demo/${SLUG}`,
+            bundle,
+            store: mockStore,
+          }}
+        >
+          <CampaignOverview />
+        </SectionContext.Provider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(screen.getByDisplayValue(firstPc.name)).toBeInTheDocument();
+  });
 });

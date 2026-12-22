@@ -48,7 +48,6 @@ export function useSrdCatalog(
     const fallback = getFallbackSrdCatalog(ruleset);
     if (fallback.length === 0) return false;
     const now = Date.now();
-    catalogCache.set(ruleset, { items: fallback, fetchedAt: now, isFallback: true });
     setCatalog(fallback);
     setIsFallback(true);
     setCatalogVersion(now);
@@ -85,6 +84,11 @@ export function useSrdCatalog(
       if (!result.ok) {
         if (/\b(401|403)\b/.test(result.error) && applyFallbackCatalog()) {
           return;
+        }
+        const fallback = getFallbackSrdCatalog(ruleset);
+        if (fallback.length > 0) {
+          setCatalog(fallback);
+          setIsFallback(true);
         }
         setError(result.error);
         return;

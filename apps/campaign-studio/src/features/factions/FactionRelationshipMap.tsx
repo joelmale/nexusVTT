@@ -315,7 +315,11 @@ export function FactionRelationshipMap({
               <select
                 aria-label={`Relationship between ${activeEdge.source.faction.name} and ${activeEdge.target.faction.name}`}
                 className={styles.relationSelect}
-                value={activeEdge.type}
+                value={
+                  activeEdge.type === 'ally' || activeEdge.type === 'rival'
+                    ? activeEdge.type
+                    : 'ambivalent'
+                }
                 onChange={(e) =>
                   onChangeRelationship(
                     activeEdge.source.faction.tempId,
@@ -324,13 +328,9 @@ export function FactionRelationshipMap({
                   )
                 }
               >
-                <option value="ally">Allies</option>
-                <option value="rival">Rivals</option>
-                <option value="ambivalent">Ambivalent</option>
-                <option value="uneasy-truce">Uneasy Truce</option>
-                <option value="infiltrated">Infiltrated / Espionage</option>
-                <option value="transactional">Transactional</option>
-                <option value="willful-ignorance">Willful Ignorance</option>
+                <option value="ally">Ally</option>
+                <option value="rival">Rival</option>
+                <option value="ambivalent">Neutral</option>
               </select>
             ) : (
               <span
@@ -374,7 +374,11 @@ export function FactionRelationshipMap({
                   <select
                     aria-label={`Relationship with ${targetName}`}
                     className={styles.relationSelect}
-                    value={rel.type}
+                    value={
+                      rel.type === 'ally' || rel.type === 'rival'
+                        ? rel.type
+                        : 'ambivalent'
+                    }
                     onChange={(e) =>
                       onChangeRelationship(
                         activeFocusId,
@@ -385,11 +389,7 @@ export function FactionRelationshipMap({
                   >
                     <option value="ally">Ally</option>
                     <option value="rival">Rival</option>
-                    <option value="ambivalent">Ambivalent</option>
-                    <option value="uneasy-truce">Uneasy Truce</option>
-                    <option value="infiltrated">Infiltrated / Espionage</option>
-                    <option value="transactional">Transactional</option>
-                    <option value="willful-ignorance">Willful Ignorance</option>
+                    <option value="ambivalent">Neutral</option>
                   </select>
                 ) : (
                   <strong

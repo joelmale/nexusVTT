@@ -228,7 +228,7 @@ describe('Campaign Home', () => {
     expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeVisible();
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeVisible();
     expect(screen.queryByRole('button', { name: `More actions for ${joinedOpen.name}` })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Campaign Studio' })).toHaveAttribute('href');
+    expect(screen.getByRole('link', { name: 'Browse Campaign Studio' })).toHaveAttribute('href');
     expect(screen.getByRole('link', { name: 'Character Forge' })).toHaveAttribute('href');
     fireEvent.click(screen.getByRole('button', { name: /Play as Brienne/ }));
     expect(await screen.findByRole('dialog')).toBeVisible();
@@ -339,8 +339,11 @@ describe('TableCard by role and status', () => {
     expect(card.getByText('Dungeon Master')).toBeInTheDocument();
     expect(card.getByText('Table open')).toBeInTheDocument();
     expect(
-      card.getByText('4 NPCs · 2 encounters · Last edited session: The Amber Temple'),
+      card.getByText('4 NPCs · 2 encounters · Recently edited: The Amber Temple'),
     ).toBeInTheDocument();
+    expect(
+      card.getByRole('link', { name: 'Prepare Curse of Strahd in Campaign Studio' }),
+    ).toHaveAttribute('href', expect.stringContaining('/campaigns/run-1/overview'));
     expect(card.getByText(/^Played 3 days ago$/)).toBeInTheDocument();
     expect(
       card.getByLabelText('Alice Archer as Brienne, online'),
@@ -752,9 +755,170 @@ describe('JoinTableModal flow', () => {
     renderDashboard();
     await screen.findByRole('heading', { name: 'Brienne', level: 3 });
     fireEvent.click(screen.getByRole('button', { name: /New Campaign/ }));
-    expect(screen.getByRole('dialog')).toHaveAccessibleName('New Campaign');
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveAccessibleName('New Campaign');
+    expect(within(dialog).getByLabelText('Rules Edition')).toHaveValue('2024');
+    expect(within(dialog).getByLabelText('Format')).toHaveValue('campaign');
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('submits selected edition and format when creating a campaign (CS-INT-08)', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/dashboard') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => fullSummary,
+        } as unknown as Response;
+      }
+      if (url === '/api/campaigns' && init?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({ id: 'new-camp-1', name: 'Old School Table' }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({}),
+      } as unknown as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    renderDashboard();
+    await screen.findByRole('heading', { name: 'Brienne', level: 3 });
+    fireEvent.click(screen.getByRole('button', { name: /New Campaign/ }));
+
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Campaign Name'), {
+      target: { value: 'Old School Table' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Rules Edition'), {
+      target: { value: '2014' },
+    });
+    fireEvent.change(within(dialog).getByLabelText('Format'), {
+      target: { value: 'one-shot' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Create Campaign' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/campaigns',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            name: 'Old School Table',
+            edition: '2014',
+            mode: 'one-shot',
+          }),
+        }),
+      );
+    });
+    const prepLink = await screen.findByRole('link', {
+      name: 'Prepare first session',
+    });
+    expect(prepLink).toHaveAttribute(
+      'href',
+      expect.stringContaining('/campaigns/new-camp-1/overview'),
+    );
+  });
+
+  it('separates Shared with me co-DM tables without owner controls and handles Live/Next badges + multi-run chooser', async () => {
+    const coDmTable: TableSummary = {
+      id: 'shared-1',
+      name: 'Shared Waterdeep Prep',
+      description: 'Co-DM prep',
+      role: 'dm',
+      campaignRole: 'co-dm',
+      capabilities: {
+        canAuthorPrep: true,
+        canRunTable: false,
+        canManageMembers: false,
+        canDelete: false,
+      },
+      dmName: 'Alice',
+      roomCode: 'SHRD',
+      status: 'open',
+      lastPlayedAt: null,
+      roster: [],
+      prep: {
+        npcs: 2,
+        encounters: 1,
+        nextPlannedSession: { id: 's-1', number: 3, title: 'Trollskull Alley' },
+      },
+    };
+    const multiRunTable: TableSummary = {
+      ...runStrahd,
+      id: 'run-multi',
+      name: 'Multi Run Strahd',
+      prep: {
+        npcs: 4,
+        encounters: 2,
+        nextPlannedSession: { id: 's-2', number: 5, title: 'Ravenloft Gates' },
+        recentlyEditedSession: { id: 's-3', title: 'Dinner with Strahd' },
+        latestPublishedRevision: 4,
+        activeRuns: [
+          {
+            activationId: 'act-1',
+            planId: 'plan-1',
+            planTitle: 'Act I',
+            pinnedRevision: 2,
+            roomCode: 'RM11',
+            currentBeat: 3,
+            status: 'active',
+          },
+          {
+            activationId: 'act-2',
+            planId: 'plan-2',
+            planTitle: 'Act II',
+            pinnedRevision: 3,
+            roomCode: 'RM22',
+            currentBeat: 0,
+            status: 'active',
+          },
+        ],
+      },
+    };
+    mockFetch({
+      ...fullSummary,
+      runs: [multiRunTable, coDmTable],
+      joined: [],
+      lastTable: { campaignId: 'shared-1', role: 'dm' },
+    });
+    createGameRoom.mockResolvedValueOnce('RM11');
+    renderDashboard();
+
+    const sharedSection = await screen.findByRole('region', {
+      name: 'Shared with me',
+    });
+    expect(within(sharedSection).getByText('Shared Waterdeep Prep')).toBeVisible();
+    expect(
+      within(sharedSection).queryByRole('button', { name: 'Open Table' }),
+    ).toBeNull();
+    expect(
+      within(sharedSection).getByRole('link', {
+        name: 'Prepare Shared Waterdeep Prep in Campaign Studio',
+      }),
+    ).toHaveAttribute('href', expect.stringContaining('/campaigns/shared-1/overview'));
+
+    const card = within(cardFor('Multi Run Strahd'));
+    expect(card.getByText('Live now')).toBeInTheDocument();
+    expect(card.getByText('Next planned')).toBeInTheDocument();
+    expect(card.getByText('Recently edited')).toBeInTheDocument();
+    fireEvent.click(card.getByRole('button', { name: 'Resume' }));
+
+    const chooser = await screen.findByRole('dialog');
+    expect(within(chooser).getByText('Act I · r2')).toBeVisible();
+    expect(within(chooser).getByText('Act II · r3')).toBeVisible();
+    fireEvent.click(within(chooser).getAllByRole('button', { name: 'Resume run' })[0]);
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        '/lobby/game/RM11?activationId=act-1&panel=session-plan',
+      ),
+    );
   });
 
   const modalHeroes = [

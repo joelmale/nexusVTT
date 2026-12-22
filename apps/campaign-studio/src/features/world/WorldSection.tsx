@@ -1,5 +1,6 @@
-import { useMemo, type ReactNode } from 'react';
-import { useParams } from 'react-router-dom';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { createSceneTemplateFromMap } from '@/services/campaign-prep-api';
 
 import type { CampaignLocation } from '@/demo/fixture-registry';
 import { useCapabilityNotice } from '@/features/capability-notice';
@@ -196,8 +197,12 @@ function LocationDetailContent({
   maps: ReturnType<typeof mapChipsFor>;
   template: ReturnType<typeof useSectionBundle>['bundle']['sceneTemplates'][number] | undefined;
 }) {
+  const { bundle, basePath, store } = useSectionBundle();
   const { notifyCapability } = useCapabilityNotice();
   const { isPlayerView } = usePlayerView();
+  const navigate = useNavigate();
+  const [sceneStatus, setSceneStatus] = useState<string>();
+  const [creatingScene, setCreatingScene] = useState(false);
 
   return (
     <div className={styles.detailBody}>
@@ -252,13 +257,55 @@ function LocationDetailContent({
           <div className={styles.row}>
             <span>{template?.title ?? 'Unknown scene template'}</span>
             <button
-              className={styles.stub}
-              onClick={() => notifyCapability('map.scene.create')}
+              disabled={creatingScene}
+              onClick={() => {
+                if (!store.editable) {
+                  notifyCapability('map.scene.create');
+                  return;
+                }
+                const linkedMap = maps[0]
+                  ? bundle.maps.find((m) => m.id === maps[0].mapId)
+                  : undefined;
+                if (!linkedMap) {
+                  navigate(`${basePath}/maps`);
+                  return;
+                }
+                setCreatingScene(true);
+                setSceneStatus(undefined);
+                void createSceneTemplateFromMap({
+                  campaignId: String(bundle.campaignId),
+                  mapTitle: template?.title || location.name,
+                  assetId:
+                    linkedMap.imageAssetRef?.assetId ||
+                    (linkedMap.imagePath
+                      ? `library:${linkedMap.id}`
+                      : 'library:default-map'),
+                  mapImagePath: linkedMap.imagePath,
+                  grid: linkedMap.grid,
+                  lighting: linkedMap.lighting,
+                  fogPreset: linkedMap.fogPreset
+                    ? { preset: linkedMap.fogPreset }
+                    : undefined,
+                })
+                  .then(async () => {
+                    await store.reload?.();
+                    setSceneStatus(`Scene created from ${linkedMap.title}.`);
+                  })
+                  .catch((err) => {
+                    setSceneStatus(
+                      err instanceof Error
+                        ? err.message
+                        : 'Could not create scene.',
+                    );
+                  })
+                  .finally(() => setCreatingScene(false));
+              }}
               type="button"
             >
-              Create scene
+              {creatingScene ? 'Creating scene...' : 'Create scene'}
             </button>
           </div>
+          {sceneStatus ? <p role="status">{sceneStatus}</p> : null}
         </TextBlock>
       ) : null}
       {location.notes && !isPlayerView ? (

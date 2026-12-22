@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import AlertTriangle from 'lucide-react/dist/esm/icons/alert-triangle';
 import Settings from 'lucide-react/dist/esm/icons/settings';
@@ -11,6 +11,7 @@ import {
   applyMoodToDocument,
   saveLocalMood,
 } from '@/features/moods/moodModel';
+import { SectionContext } from '@/features/section-shell/SectionContext';
 import {
   deleteCampaign as deleteCampaignApi,
   updateCampaign as updateCampaignApi,
@@ -46,6 +47,7 @@ export function CampaignSettingsModal({
   isEditable = true,
 }: CampaignSettingsModalProps) {
   const { activeCampaign, reload } = useCampaignContext();
+  const sectionContext = useContext(SectionContext);
   const navigate = useNavigate();
 
   const campaign = propCampaign ?? activeCampaign;
@@ -111,6 +113,7 @@ export function CampaignSettingsModal({
       saveLocalMood(mood, campaign.id);
       applyMoodToDocument(mood);
       await reload();
+      await sectionContext?.store?.reload?.();
       onClose();
     } catch (err) {
       setError(

@@ -532,4 +532,30 @@ describe('rateComposition', () => {
     expect(storedDifficulty('high')).toBe('high');
     expect(storedDifficulty('deadly')).toBe('high');
   });
+
+  it('infers ruleset from bundle campaign edition before catalog fallback (CS-INT-08 / CSA-28)', async () => {
+    clearMonsterCatalogCache();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ entities: [] }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() =>
+      useMonsterCatalog({
+        homebrewMonsters: [],
+        campaign: { edition: '2014' },
+        catalog: { edition: '2024' },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/rules/catalog/entities?type=monster&ruleset=2014',
+        { credentials: 'include' },
+      );
+    });
+    expect(result.current.ruleset).toBe('2014');
+    clearMonsterCatalogCache();
+  });
 });

@@ -38,6 +38,12 @@ describe('prepareFixtureForClone', () => {
       expect(clone.quests.some((q) => 'resolution' in q)).toBe(false);
       expect(clone.objectives.every((o) => o.status === 'pending')).toBe(true);
       expect(clone.clues.every((c) => c.status === 'unresolved')).toBe(true);
+      expect((clone.secrets ?? []).every((s) => s.revealed === false)).toBe(
+        true,
+      );
+      expect(
+        (clone.secrets ?? []).some((s) => 'revealedInSessionId' in s && s.revealedInSessionId !== undefined),
+      ).toBe(false);
       expect(clone.handouts.every((h) => h.audience === 'hidden')).toBe(true);
       expect(clone.notes.every((n) => n.audience === 'none')).toBe(true);
     },
@@ -48,5 +54,34 @@ describe('prepareFixtureForClone', () => {
     const before = JSON.stringify(example);
     prepareFixtureForClone(example);
     expect(JSON.stringify(example)).toBe(before);
+  });
+
+  it('resets revealed secrets and strips revealedInSessionId', () => {
+    const [example] = listFixtureBundles('test');
+    const withRevealedSecret = {
+      ...example,
+      secrets: [
+        {
+          id: 'secret-revealed-1',
+          campaignId: example.campaignId,
+          text: 'Secret revealed during play',
+          attachedTo: [],
+          revealed: true,
+          revealedInSessionId: 'session-1',
+        },
+      ],
+    };
+    const clone = prepareFixtureForClone(withRevealedSecret);
+    expect(clone.secrets).toEqual([
+      {
+        id: 'secret-revealed-1',
+        campaignId: example.campaignId,
+        text: 'Secret revealed during play',
+        attachedTo: [],
+        revealed: false,
+      },
+    ]);
+    expect(withRevealedSecret.secrets[0].revealed).toBe(true);
+    expect(withRevealedSecret.secrets[0].revealedInSessionId).toBe('session-1');
   });
 });

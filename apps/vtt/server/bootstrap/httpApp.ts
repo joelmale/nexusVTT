@@ -144,6 +144,7 @@ export function createHttpApp({
   registerApiRoutes(app, db, assetsPath, getSocketManager);
   const prepDependencyResolver = new CampaignPrepDependencyResolver({
     campaignPrep: db.campaignPrep,
+    campaigns: db.campaigns,
     documentClient,
     getAssetManifest: () => manifestStore.current,
     libraryObjects: db.libraryObjects,

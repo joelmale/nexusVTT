@@ -2,6 +2,7 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import { Strategy as OAuth2Strategy } from 'passport-oauth2';
 import { createDatabaseService } from './database.js';
+import { AccountDeactivatedError } from './repositories/UserRepository.js';
 
 /**
  * Represents a user object stored in session
@@ -44,8 +45,8 @@ passport.deserializeUser(async (id: string, done) => {
   try {
     const user = await db.getUserById(id);
 
-    if (!user) {
-      // User not found in database (possibly deleted or stale session)
+    if (!user || user.isActive === false) {
+      // User not found or deactivated (possibly deleted, suspended, or stale session)
       return done(null, false);
     }
 
@@ -154,6 +155,10 @@ passport.use(
         // Return user object to Passport
         return done(null, user);
       } catch (err) {
+        if (err instanceof AccountDeactivatedError) {
+          console.warn('⚠️ Google OAuth blocked for deactivated account');
+          return done(null, false, { message: 'account_deactivated' });
+        }
         console.error('❌ Google OAuth error:', err);
         return done(err as Error);
       }
@@ -180,7 +185,11 @@ passport.use(
       accessToken: string,
       refreshToken: string,
       profile: unknown,
-      done: (err?: Error | null, user?: Express.User) => void,
+      done: (
+        err?: Error | null,
+        user?: Express.User | false,
+        info?: { message: string },
+      ) => void,
     ) => {
       try {
         // Fetch user profile from Discord API
@@ -222,6 +231,10 @@ passport.use(
         // Return user object to Passport
         return done(null, user);
       } catch (err) {
+        if (err instanceof AccountDeactivatedError) {
+          console.warn('⚠️ Discord OAuth blocked for deactivated account');
+          return done(null, false, { message: 'account_deactivated' });
+        }
         console.error('Discord OAuth error:', err);
         return done(err as Error);
       }

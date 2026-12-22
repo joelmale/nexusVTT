@@ -63,6 +63,37 @@ export async function loadPreparedScene(
         height: asset.dimensions?.height || 1080,
       },
     };
+  try {
+    const campaignAsset = await fetch(
+      `/api/campaigns/${encodeURIComponent(campaignId)}/prep/assets/${encodeURIComponent(assetId)}`,
+      { credentials: 'include' },
+    );
+    if (campaignAsset.ok) {
+      const resolved = (await campaignAsset.json()) as {
+        url?: unknown;
+        width?: unknown;
+        height?: unknown;
+      };
+      if (typeof resolved.url === 'string' && /^\/(?!\/)/.test(resolved.url)) {
+        return {
+          template,
+          image: {
+            url: resolved.url,
+            width:
+              typeof resolved.width === 'number' && resolved.width > 0
+                ? resolved.width
+                : 1920,
+            height:
+              typeof resolved.height === 'number' && resolved.height > 0
+                ? resolved.height
+                : 1080,
+          },
+        };
+      }
+    }
+  } catch {
+    // Fall back to bundled manifest check below.
+  }
   const { assetManager } = await import('@/services/assetManager');
   const bundled = (await assetManager.loadAssetManifest()).assets.find(
     (entry) => entry.id === assetId,

@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { getFixtureBundle } from '@/demo/fixture-registry';
@@ -171,13 +171,15 @@ describe('Maps section', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Create Map' }));
 
-    expect(addItem).toHaveBeenCalledWith(
-      'campaign-map',
-      expect.objectContaining({
-        title: 'Dungeon of the Dead Three',
-        dimensions: { width: 1920, height: 1080 },
-      }),
-    );
+    await waitFor(() => {
+      expect(addItem).toHaveBeenCalledWith(
+        'campaign-map',
+        expect.objectContaining({
+          title: 'Dungeon of the Dead Three',
+          dimensions: { width: 1920, height: 1080 },
+        }),
+      );
+    });
   });
 
   it('renders Add Map button on demo fixture route and opens modal', async () => {

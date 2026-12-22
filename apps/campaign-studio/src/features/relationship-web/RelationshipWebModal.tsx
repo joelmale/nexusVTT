@@ -20,6 +20,35 @@ import {
   type RelationshipKind,
 } from './relationshipGraphModel';
 
+function validRelationshipKindsForPair(
+  sourceKind: GraphNode['kind'],
+  targetKind: GraphNode['kind'],
+): RelationshipKind[] {
+  if (sourceKind === 'secret' || targetKind === 'secret') return ['attached-to'];
+  if (sourceKind === 'npc') {
+    if (targetKind === 'faction') return ['member-of'];
+    if (targetKind === 'location') return ['located-in'];
+    if (targetKind === 'npc') return ['ally', 'rival'];
+    return [];
+  }
+  if (sourceKind === 'faction') {
+    if (targetKind === 'faction') return ['ally', 'rival'];
+    if (targetKind === 'location') return ['located-in'];
+    return [];
+  }
+  if (sourceKind === 'item') {
+    if (targetKind === 'npc' || targetKind === 'location') return ['holds'];
+    if (targetKind === 'quest') return ['wants'];
+    return [];
+  }
+  if (sourceKind === 'quest') {
+    if (targetKind === 'npc' || targetKind === 'faction') return ['wants'];
+    if (targetKind === 'location') return ['located-in'];
+    return [];
+  }
+  return [];
+}
+
 export interface RelationshipWebModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -90,11 +119,19 @@ export function RelationshipWebModal({
   const lastMousePosRef = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
+    if (!isOpen) return;
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setQuery('');
+    setNodeKind('all');
+    setEdgeKind('all');
+    setLinkTargetId('');
+    setLinkError(null);
     if (initialFocusedNodeId) {
       setFocusedNodeId(initialFocusedNodeId);
       setSelectedNodeId(initialFocusedNodeId);
     }
-  }, [initialFocusedNodeId]);
+  }, [isOpen, initialFocusedNodeId]);
 
   useEffect(() => {
     setLinkTargetId('');
@@ -159,9 +196,21 @@ export function RelationshipWebModal({
   }, [selectedNodeId, rawGraph.edges]);
 
   const availableLinkTargets = useMemo(() => {
-    if (!selectedNodeId) return [];
-    return rawGraph.nodes.filter((node) => node.id !== selectedNodeId);
-  }, [selectedNodeId, rawGraph.nodes]);
+    if (!selectedNode) return [];
+    return rawGraph.nodes.filter(
+      (node) =>
+        node.id !== selectedNode.id &&
+        validRelationshipKindsForPair(selectedNode.kind, node.kind).length > 0,
+    );
+  }, [selectedNode, rawGraph.nodes]);
+
+  const validRelKinds = useMemo(() => {
+    if (!selectedNode || !linkTargetId) return [];
+    const targetNode = rawGraph.nodes.find((n) => n.id === linkTargetId);
+    return targetNode
+      ? validRelationshipKindsForPair(selectedNode.kind, targetNode.kind)
+      : [];
+  }, [selectedNode, linkTargetId, rawGraph.nodes]);
 
   // Connected nodes map for hover/selection highlight
   const highlightedNodeIds = useMemo(() => {
@@ -274,21 +323,66 @@ export function RelationshipWebModal({
         const faction = bundle.factions?.find((f) => f.id === selectedNode.id);
         if (faction) {
           if (targetNode.kind === 'faction') {
+            const targetFaction = bundle.factions?.find(
+              (f) => f.id === targetNode.id,
+            );
             if (linkRelKind === 'rival') {
-              const current = faction.rivalFactionIds ?? [];
-              if (!current.includes(targetNode.id)) {
-                const res = await store.updateItem('faction', faction.id, {
-                  rivalFactionIds: [...current, targetNode.id],
+              const nextSrcRivals = (faction.rivalFactionIds ?? []).includes(
+                targetNode.id,
+              )
+                ? faction.rivalFactionIds ?? []
+                : [...(faction.rivalFactionIds ?? []), targetNode.id];
+              const res = await store.updateItem('faction', faction.id, {
+                rivalFactionIds: nextSrcRivals,
+                alliedFactionIds: (faction.alliedFactionIds ?? []).filter(
+                  (id) => id !== targetNode.id,
+                ),
+              });
+              if (!res.ok) setLinkError(res.error || 'Failed to link entity');
+              if (res.ok && targetFaction) {
+                const nextTgtRivals = (
+                  targetFaction.rivalFactionIds ?? []
+                ).includes(faction.id)
+                  ? targetFaction.rivalFactionIds ?? []
+                  : [...(targetFaction.rivalFactionIds ?? []), faction.id];
+                const tRes = await store.updateItem('faction', targetFaction.id, {
+                  rivalFactionIds: nextTgtRivals,
+                  alliedFactionIds: (
+                    targetFaction.alliedFactionIds ?? []
+                  ).filter((id) => id !== faction.id),
                 });
-                if (!res.ok) setLinkError(res.error || 'Failed to link entity');
+                if (!tRes.ok) {
+                  setLinkError(tRes.error || 'Failed to link entity');
+                }
               }
             } else {
-              const current = faction.alliedFactionIds ?? [];
-              if (!current.includes(targetNode.id)) {
-                const res = await store.updateItem('faction', faction.id, {
-                  alliedFactionIds: [...current, targetNode.id],
+              const nextSrcAllies = (faction.alliedFactionIds ?? []).includes(
+                targetNode.id,
+              )
+                ? faction.alliedFactionIds ?? []
+                : [...(faction.alliedFactionIds ?? []), targetNode.id];
+              const res = await store.updateItem('faction', faction.id, {
+                alliedFactionIds: nextSrcAllies,
+                rivalFactionIds: (faction.rivalFactionIds ?? []).filter(
+                  (id) => id !== targetNode.id,
+                ),
+              });
+              if (!res.ok) setLinkError(res.error || 'Failed to link entity');
+              if (res.ok && targetFaction) {
+                const nextTgtAllies = (
+                  targetFaction.alliedFactionIds ?? []
+                ).includes(faction.id)
+                  ? targetFaction.alliedFactionIds ?? []
+                  : [...(targetFaction.alliedFactionIds ?? []), faction.id];
+                const tRes = await store.updateItem('faction', targetFaction.id, {
+                  alliedFactionIds: nextTgtAllies,
+                  rivalFactionIds: (
+                    targetFaction.rivalFactionIds ?? []
+                  ).filter((id) => id !== faction.id),
                 });
-                if (!res.ok) setLinkError(res.error || 'Failed to link entity');
+                if (!tRes.ok) {
+                  setLinkError(tRes.error || 'Failed to link entity');
+                }
               }
             }
           } else if (targetNode.kind === 'location') {
@@ -354,50 +448,119 @@ export function RelationshipWebModal({
 
   const handleRemoveLink = async (edge: GraphEdge) => {
     if (!store.editable) return;
+    setLinkError(null);
     const isSource = edge.source === selectedNodeId;
     const partnerId = isSource ? edge.target : edge.source;
+    const reportIfFailed = (res: { ok: boolean; error?: string } | undefined) => {
+      if (res && !res.ok) {
+        setLinkError(res.error || 'Failed to remove relationship link');
+      }
+    };
 
     if (edge.kind === 'attached-to') {
-      const secretId = edge.source;
-      const attachedId = edge.target;
-      const secret = bundle.secrets?.find((s) => s.id === secretId);
+      const secret = bundle.secrets?.find((s) => s.id === edge.source);
       if (secret) {
         const updated = (secret.attachedTo ?? []).filter(
-          (a) => a.id !== attachedId,
+          (a) => a.id !== edge.target,
         );
-        await store.updateItem('secret', secret.id, { attachedTo: updated });
+        reportIfFailed(
+          await store.updateItem('secret', secret.id, { attachedTo: updated }),
+        );
       }
     } else if (edge.kind === 'member-of') {
       const npc = bundle.npcs?.find((n) => n.id === edge.source);
       if (npc && npc.factionIds) {
-        await store.updateItem('npc', npc.id, {
-          factionIds: npc.factionIds.filter((id) => id !== edge.target),
-        });
+        reportIfFailed(
+          await store.updateItem('npc', npc.id, {
+            factionIds: npc.factionIds.filter((id) => id !== edge.target),
+          }),
+        );
       }
     } else if (edge.kind === 'located-in') {
       const npc = bundle.npcs?.find((n) => n.id === edge.source);
       if (npc && npc.locationIds) {
-        await store.updateItem('npc', npc.id, {
-          locationIds: npc.locationIds.filter((id) => id !== edge.target),
-        });
+        reportIfFailed(
+          await store.updateItem('npc', npc.id, {
+            locationIds: npc.locationIds.filter((id) => id !== edge.target),
+          }),
+        );
       }
       const faction = bundle.factions?.find((f) => f.id === edge.source);
       if (faction && faction.locationIds) {
-        await store.updateItem('faction', faction.id, {
-          locationIds: faction.locationIds.filter((id) => id !== edge.target),
-        });
+        reportIfFailed(
+          await store.updateItem('faction', faction.id, {
+            locationIds: faction.locationIds.filter((id) => id !== edge.target),
+          }),
+        );
+      }
+      const quest = bundle.quests?.find((q) => q.id === edge.source);
+      if (quest && quest.locationIds) {
+        reportIfFailed(
+          await store.updateItem('quest', quest.id, {
+            locationIds: quest.locationIds.filter((id) => id !== edge.target),
+          }),
+        );
       }
     } else if (edge.kind === 'holds') {
       const item = bundle.items?.find((i) => i.id === edge.target);
       if (item) {
-        await store.updateItem('item', item.id, { holder: { kind: 'none' } });
+        reportIfFailed(
+          await store.updateItem('item', item.id, { holder: { kind: 'none' } }),
+        );
       }
     } else if (edge.kind === 'wants') {
       const quest = bundle.quests?.find(
         (q) => q.id === edge.target || q.id === edge.source,
       );
       if (quest && quest.giverNpcId === partnerId) {
-        await store.updateItem('quest', quest.id, { giverNpcId: undefined });
+        reportIfFailed(
+          await store.updateItem('quest', quest.id, { giverNpcId: undefined }),
+        );
+      } else if (quest && quest.factionIds?.includes(edge.target)) {
+        reportIfFailed(
+          await store.updateItem('quest', quest.id, {
+            factionIds: quest.factionIds.filter((id) => id !== edge.target),
+          }),
+        );
+      } else {
+        const item = bundle.items?.find(
+          (i) => i.id === edge.source && i.questIds?.includes(edge.target),
+        );
+        if (item) {
+          reportIfFailed(
+            await store.updateItem('item', item.id, {
+              questIds: (item.questIds ?? []).filter((id) => id !== edge.target),
+            }),
+          );
+        }
+      }
+    } else if (edge.kind === 'ally' || edge.kind === 'rival') {
+      const srcFaction = bundle.factions?.find((f) => f.id === edge.source);
+      const tgtFaction = bundle.factions?.find((f) => f.id === edge.target);
+      if (srcFaction && tgtFaction) {
+        const field = edge.kind === 'ally' ? 'alliedFactionIds' : 'rivalFactionIds';
+        reportIfFailed(
+          await store.updateItem('faction', srcFaction.id, {
+            [field]: (srcFaction[field] ?? []).filter((id) => id !== tgtFaction.id),
+          }),
+        );
+        reportIfFailed(
+          await store.updateItem('faction', tgtFaction.id, {
+            [field]: (tgtFaction[field] ?? []).filter((id) => id !== srcFaction.id),
+          }),
+        );
+      }
+      const npc = bundle.npcs?.find((n) => n.id === edge.source);
+      const targetNode = rawGraph.nodes.find((n) => n.id === edge.target);
+      if (npc && npc.relationship && targetNode?.label) {
+        const escaped = targetNode.label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const cleaned = npc.relationship
+          .replace(new RegExp(`(?:Ally|Rival|Enemy) of ${escaped}\\.?`, 'gi'), '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        reportIfFailed(
+          await store.updateItem('npc', npc.id, { relationship: cleaned }),
+        );
       }
     }
   };
@@ -752,7 +915,24 @@ export function RelationshipWebModal({
                     <select
                       className={styles.linkSelect}
                       value={linkTargetId}
-                      onChange={(e) => setLinkTargetId(e.target.value)}
+                      onChange={(e) => {
+                        const nextTargetId = e.target.value;
+                        setLinkTargetId(nextTargetId);
+                        if (selectedNode && nextTargetId) {
+                          const targetNode = rawGraph.nodes.find(
+                            (n) => n.id === nextTargetId,
+                          );
+                          const allowed = targetNode
+                            ? validRelationshipKindsForPair(
+                                selectedNode.kind,
+                                targetNode.kind,
+                              )
+                            : [];
+                          if (allowed.length > 0 && !allowed.includes(linkRelKind)) {
+                            setLinkRelKind(allowed[0]);
+                          }
+                        }
+                      }}
                       aria-label="Target entity to link"
                     >
                       <option value="">-- Choose entity to link --</option>
@@ -763,22 +943,24 @@ export function RelationshipWebModal({
                       ))}
                     </select>
 
-                    {selectedNode.kind !== 'secret' && (
+                    {validRelKinds.length > 0 && (
                       <select
                         className={styles.linkSelect}
-                        value={linkRelKind}
+                        value={
+                          validRelKinds.includes(linkRelKind)
+                            ? linkRelKind
+                            : validRelKinds[0]
+                        }
                         onChange={(e) =>
                           setLinkRelKind(e.target.value as RelationshipKind)
                         }
                         aria-label="Relationship kind"
                       >
-                        <option value="ally">Ally</option>
-                        <option value="rival">Rival</option>
-                        <option value="member-of">Member of</option>
-                        <option value="located-in">Located in</option>
-                        <option value="holds">Holds</option>
-                        <option value="wants">Wants</option>
-                        <option value="attached-to">Attached to</option>
+                        {validRelKinds.map((kind) => (
+                          <option key={kind} value={kind}>
+                            {RELATIONSHIP_LABELS[kind]}
+                          </option>
+                        ))}
                       </select>
                     )}
 

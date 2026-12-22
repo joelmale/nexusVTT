@@ -49,6 +49,38 @@ describe('published scene resolution', () => {
       loadPreparedScene('campaign', 'scene', 2, 'owner'),
     ).rejects.toThrow('revision is unavailable');
   });
+  it('falls back to campaign-authorized assets when the owner did not upload the map', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ revision: { data: template } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ assets: [] }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          assetId: 'uploaded-map',
+          url: '/assets/user/co-dm/map.webp',
+          width: 1280,
+          height: 720,
+        }),
+      });
+    vi.stubGlobal('fetch', fetch);
+    const loaded = await loadPreparedScene('campaign', 'scene', 2, 'owner');
+    expect(fetch.mock.calls[2][0]).toBe(
+      '/api/campaigns/campaign/prep/assets/uploaded-map',
+    );
+    expect(loaded.image).toEqual({
+      url: '/assets/user/co-dm/map.webp',
+      width: 1280,
+      height: 720,
+    });
+  });
+
   it('stops activation when the referenced asset is missing', async () => {
     vi.stubGlobal(
       'fetch',
@@ -61,6 +93,11 @@ describe('published scene resolution', () => {
         .mockResolvedValueOnce({
           ok: true,
           json: async () => ({ assets: [] }),
+        })
+        .mockResolvedValueOnce({
+          ok: false,
+          status: 404,
+          json: async () => ({ error: 'Campaign asset not found.' }),
         }),
     );
     await expect(

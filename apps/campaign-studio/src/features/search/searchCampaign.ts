@@ -71,6 +71,9 @@ function textsByEntity(bundle: CampaignFixtureBundle): Map<string, string[]> {
   for (const monster of bundle.homebrewMonsters ?? []) {
     add(monster.id, [monster.name, monster.type, monster.cr, monster.notes]);
   }
+  for (const pc of bundle.campaign.playerCharacters ?? []) {
+    add(pc.id, [pc.ancestry, pc.className, pc.hook]);
+  }
   return texts;
 }
 

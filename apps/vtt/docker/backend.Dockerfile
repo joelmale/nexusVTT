@@ -5,19 +5,20 @@
 # only nginx:alpine ships) -- pin to a patch with the CVEs fixed upstream
 # rather than relying on apk upgrade, which only patches Alpine packages, not
 # the Node.js binary baked into this image.
-FROM node:26.13.1-alpine
+FROM node:26.15.1-alpine
 
 # Set working directory
 WORKDIR /workspace
 
 # Install runtime tools, upgrade base OS packages, upgrade global npm (fixes bundled CVEs within engine range), and create non-root user.
-# APK_REFRESH keys the apk layers to the calendar week (CI passes it), so a
+# APK_REFRESH keys the apk layers to the UTC day (CI passes it), so a
 # cached "apk upgrade" layer cannot keep shipping packages that have since been
 # fixed. Docker keys layers on the command text, not on the Alpine repository.
+# The busybox minimum ensures cached layers from before the CVE-2026-38754 fix refresh.
 ARG APK_REFRESH=unset
 RUN echo "apk refresh: $APK_REFRESH" && \
     apk upgrade --no-cache && \
-    apk add --no-cache dumb-init curl netcat-openbsd postgresql-client && \
+    apk add --no-cache dumb-init curl netcat-openbsd postgresql-client 'busybox>=1.37.0-r33' && \
     npm install -g npm@^11.20.0 && \
     addgroup -g 1001 -S nodejs && \
     adduser -S nodejs -u 1001 && \

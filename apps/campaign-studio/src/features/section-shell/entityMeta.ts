@@ -12,6 +12,7 @@ import Shield from 'lucide-react/dist/esm/icons/shield';
 import Swords from 'lucide-react/dist/esm/icons/swords';
 import Target from 'lucide-react/dist/esm/icons/target';
 import UserRound from 'lucide-react/dist/esm/icons/user-round';
+import Users from 'lucide-react/dist/esm/icons/users';
 import type { LucideIcon } from 'lucide-react';
 
 import type { EntityKind } from '@/demo/fixture-registry';
@@ -31,6 +32,7 @@ export const ENTITY_ICONS: Record<EntityKind, LucideIcon> = {
   item: Gem,
   scene: ImageIcon,
   secret: EyeOff,
+  'party-member': Users,
 };
 
 export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
@@ -48,6 +50,7 @@ export const ENTITY_KIND_LABELS: Record<EntityKind, string> = {
   item: 'Items',
   scene: 'Scenes',
   secret: 'Secrets',
+  'party-member': 'Party',
 };
 
 /**

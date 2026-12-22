@@ -7,6 +7,7 @@ import type { CampaignQuest } from '@/demo/fixture-registry';
 import { resolveEntity } from '@/demo/fixture-registry';
 import { MentionTextarea } from '@/features/mentions/MentionTextarea';
 import { MentionText } from '@/features/mentions/MentionText';
+import { isItemVisibleToPlayers, usePlayerView } from '@/features/player-view';
 import { AddRow, EditableSection } from '@/features/section-shell/EditableSection';
 import { useEditableCommit } from '@/features/section-shell/EditableCommitContext';
 import { EmptyState } from '@/features/section-shell/EmptyState';
@@ -257,11 +258,29 @@ export function QuestsSection() {
 
 function QuestDetail({ quest }: { quest: CampaignQuest }) {
   const { bundle, store } = useSectionBundle();
+  const { isPlayerView } = usePlayerView();
   const { hash } = useLocation();
   const objectives = objectivesFor(bundle, quest);
   const { done, total } = objectiveProgress(objectives);
   const openThread = isOpenThread(bundle, quest);
-  const rewardItems = bundle.items?.filter((item) => item.questIds?.includes(quest.id)) ?? [];
+  const rewardItems =
+    bundle.items?.filter(
+      (item) =>
+        item.questIds?.includes(quest.id) &&
+        (!isPlayerView || isItemVisibleToPlayers(item)),
+    ) ?? [];
+  const isClueVisibleInView = (clueId: string): boolean => {
+    if (!isPlayerView) return true;
+    const secret = bundle.secrets?.find(
+      (s) => s.id === clueId || s.id === `secret-${clueId}`,
+    );
+    if (secret) return secret.revealed === true;
+    const clue = bundle.clues?.find((c) => c.id === clueId);
+    if (clue) return clue.status === 'resolved';
+    const note = bundle.notes.find((n) => n.id === clueId);
+    if (note) return note.audience !== 'none';
+    return true;
+  };
 
   useEffect(() => {
     if (!hash) return;
@@ -313,7 +332,7 @@ function QuestDetail({ quest }: { quest: CampaignQuest }) {
             <EntityLink id={quest.giverNpcId} />
           </p>
         ) : null}
-        {quest.resolution && (quest.status === 'complete' || Boolean(quest.resolution)) ? (
+        {quest.resolution && (!isPlayerView || quest.status === 'complete') ? (
           <section className={styles.resolution}>
             <h3>Resolution</h3>
             <p>{quest.resolution}</p>
@@ -332,7 +351,15 @@ function QuestDetail({ quest }: { quest: CampaignQuest }) {
             <p className={styles.muted}>No objectives yet.</p>
           ) : (
             <ol className={styles.objectives}>
-              {objectives.map((objective) => (
+              {objectives.map((objective) => {
+                const visibleClueIds = objective.clueIds.filter(
+                  isClueVisibleInView,
+                );
+                const visibleLinks = [
+                  ...objective.locationIds,
+                  ...visibleClueIds,
+                ];
+                return (
                 <li
                   className={styles.objective}
                   id={`objective-${objective.id}`}
@@ -350,20 +377,18 @@ function QuestDetail({ quest }: { quest: CampaignQuest }) {
                     </span>
                     <StatusBadge value={objective.status} />
                   </div>
-                  {objective.clueIds.length + objective.locationIds.length >
-                  0 ? (
+                  {visibleLinks.length > 0 ? (
                     <ul className={styles.chips}>
-                      {[...objective.locationIds, ...objective.clueIds].map(
-                        (id) => (
-                          <li key={id}>
-                            <EntityLink id={id} />
-                          </li>
-                        ),
-                      )}
+                      {visibleLinks.map((id) => (
+                        <li key={id}>
+                          <EntityLink id={id} />
+                        </li>
+                      ))}
                     </ul>
                   ) : null}
                 </li>
-              ))}
+                );
+              })}
             </ol>
           )}
         </section>
@@ -498,6 +523,62 @@ function QuestForm({
           value={draft.resolution}
         />
       </label>
+      {bundle.factions.length > 0 && (
+        <div className={styles.multiSelectSection}>
+          <span className={styles.subHeading}>Quest Factions</span>
+          <div className={styles.chipSelectGrid}>
+            {bundle.factions.map((faction) => {
+              const checked = (draft.factionIds ?? []).includes(faction.id);
+              return (
+                <label key={faction.id} className={styles.checkboxLabel}>
+                  <input
+                    aria-label={`Quest faction ${faction.name}`}
+                    checked={checked}
+                    onChange={(e) => {
+                      const factionIds = e.target.checked
+                        ? [...(draft.factionIds ?? []), faction.id]
+                        : (draft.factionIds ?? []).filter(
+                            (id) => id !== faction.id,
+                          );
+                      update({ factionIds });
+                    }}
+                    type="checkbox"
+                  />
+                  <span>{faction.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {bundle.locations.length > 0 && (
+        <div className={styles.multiSelectSection}>
+          <span className={styles.subHeading}>Quest Locations</span>
+          <div className={styles.chipSelectGrid}>
+            {bundle.locations.map((loc) => {
+              const checked = (draft.locationIds ?? []).includes(loc.id);
+              return (
+                <label key={loc.id} className={styles.checkboxLabel}>
+                  <input
+                    aria-label={`Quest location ${loc.name}`}
+                    checked={checked}
+                    onChange={(e) => {
+                      const locationIds = e.target.checked
+                        ? [...(draft.locationIds ?? []), loc.id]
+                        : (draft.locationIds ?? []).filter(
+                            (id) => id !== loc.id,
+                          );
+                      update({ locationIds });
+                    }}
+                    type="checkbox"
+                  />
+                  <span>{loc.name}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
       <fieldset className={styles.fieldset}>
         <legend>Objectives</legend>
         {draft.objectives.length === 0 ? (

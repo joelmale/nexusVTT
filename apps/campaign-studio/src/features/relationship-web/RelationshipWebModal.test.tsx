@@ -1,6 +1,7 @@
 import { fireEvent, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { getFixtureBundle } from '@/demo/fixture-registry';
 import type { BundleStore } from '@/features/section-shell/bundleStore';
 import { renderInSection } from '@/features/section-shell/testUtils';
 import { RelationshipWebModal } from './RelationshipWebModal';
@@ -248,5 +249,67 @@ describe('RelationshipWebModal', () => {
       await user.click(navBtn);
       expect(handleNavigate).toHaveBeenCalled();
     }
+  });
+
+  it('removes ally/rival faction edges symmetrically, filters link targets, and resets view on reopen (CSA-54)', async () => {
+    const b = getFixtureBundle('ashes-of-veyra', 'test')!;
+    const f0 = b.factions[0];
+    const f1 = b.factions[1];
+    const pairedBundle = {
+      ...b,
+      factions: b.factions.map((f, idx) =>
+        idx === 0
+          ? { ...f, alliedFactionIds: [f1.id] }
+          : idx === 1
+            ? { ...f, alliedFactionIds: [f0.id] }
+            : f,
+      ),
+    };
+    const updateItem = vi.fn().mockResolvedValue({ ok: true });
+    const store = {
+      ...mockStore(),
+      bundle: pairedBundle,
+      updateItem,
+    };
+    const { user, rerender } = renderInSection(
+      <RelationshipWebModal
+        initialFocusedNodeId={f0.id}
+        isOpen={true}
+        onClose={vi.fn()}
+      />,
+      { store },
+    );
+
+    const unlinkBtn = screen.getAllByRole('button', {
+      name: `Remove relationship with ${f1.name}`,
+    })[0];
+    await user.click(unlinkBtn);
+    expect(updateItem).toHaveBeenCalledWith(
+      'faction',
+      f0.id,
+      expect.objectContaining({ alliedFactionIds: expect.any(Array) }),
+    );
+    expect(updateItem).toHaveBeenCalledWith(
+      'faction',
+      f1.id,
+      expect.objectContaining({ alliedFactionIds: expect.any(Array) }),
+    );
+
+    await user.type(screen.getByLabelText('Filter entities'), 'zzz');
+    rerender(
+      <RelationshipWebModal
+        initialFocusedNodeId={f0.id}
+        isOpen={false}
+        onClose={vi.fn()}
+      />,
+    );
+    rerender(
+      <RelationshipWebModal
+        initialFocusedNodeId={f0.id}
+        isOpen={true}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText('Filter entities')).toHaveValue('');
   });
 });

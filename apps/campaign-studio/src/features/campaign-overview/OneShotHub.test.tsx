@@ -67,7 +67,7 @@ describe('OneShotHub', () => {
     const select = screen.getByRole('combobox', {
       name: 'Target Time Budget',
     });
-    expect(select).toHaveValue('240');
+    expect(select).toHaveValue('300');
 
     // Change to 2 hours (120 minutes) - will likely mark it over budget
     await user.selectOptions(select, '120');
@@ -264,6 +264,77 @@ describe('OneShotHub', () => {
       'session',
       expect.any(String),
       { durationHours: 3 },
+    );
+  });
+
+  it('hydrates target budget from session.durationHours, uses valid authoring step kinds, and creates Session 1 when absent (CSA-10, CSA-11)', async () => {
+    const user = userEvent.setup();
+    const mockAddItem = vi.fn().mockResolvedValue({ ok: true, id: 's-new' });
+    const mockStore = {
+      bundle: { ...oneShotBundle, sessions: [] },
+      status: 'ready' as const,
+      editable: true,
+      reload: vi.fn().mockResolvedValue(undefined),
+      updateItem: vi.fn().mockResolvedValue({ ok: true }),
+      addItem: mockAddItem,
+      reorderNotes: vi.fn(),
+      removeItem: vi.fn(),
+      restoreItem: vi.fn(),
+      getBacklinks: vi.fn(),
+      togglePin: vi.fn(),
+    };
+
+    const threeHourBundle: CampaignFixtureBundle = {
+      ...oneShotBundle,
+      sessions: [
+        {
+          ...oneShotBundle.sessions[0],
+          durationHours: 3,
+        },
+      ],
+    };
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <OneShotHub
+          bundle={threeHourBundle}
+          basePath="/campaigns/c1"
+          store={mockStore}
+        />
+      </MemoryRouter>,
+    );
+    expect(
+      screen.getByRole('combobox', { name: 'Target Time Budget' }),
+    ).toHaveValue('180');
+
+    rerender(
+      <MemoryRouter>
+        <OneShotHub
+          bundle={{ ...oneShotBundle, sessions: [] }}
+          basePath="/campaigns/c1"
+          store={mockStore}
+        />
+      </MemoryRouter>,
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: 'Seed One-Shot Pacing Template' }),
+    );
+    expect(mockAddItem).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({
+        number: 1,
+        plan: expect.objectContaining({
+          steps: expect.arrayContaining([
+            expect.objectContaining({
+              kind: 'encounter',
+              order: 3,
+              track: 'main',
+              visibility: 'dm-only',
+            }),
+          ]),
+        }),
+      }),
     );
   });
 });

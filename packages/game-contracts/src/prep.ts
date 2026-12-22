@@ -29,7 +29,6 @@ export type CampaignVisibility = z.infer<typeof campaignVisibilitySchema>;
 export const campaignObjectStatusSchema = z.enum([
   'draft',
   'ready',
-  'active',
   'archived',
   'retired',
 ]);
@@ -59,7 +58,7 @@ export type EncounterFaction = z.infer<typeof encounterFactionSchema>;
 
 export const encounterCompositionEntrySchema = z
   .object({
-    name: z.string().trim().min(1).optional(),
+    name: z.string().optional(),
     count: z.number().int().positive().default(1),
     monsterKey: z.string().trim().min(1).optional(),
     cr: z.string().trim().min(1).optional(),
@@ -86,7 +85,16 @@ export const encounterTemplateDataSchema = z
     name: z.string().optional(),
     kind: z.string().optional(),
     difficulty: z
-      .enum(['low', 'moderate', 'high', 'trivial', 'deadly'])
+      .enum([
+        'low',
+        'moderate',
+        'high',
+        'trivial',
+        'easy',
+        'medium',
+        'hard',
+        'deadly',
+      ])
       .optional(),
     edition: encounterEditionSchema.optional(),
     hpPolicy: encounterHpPolicySchema.optional(),

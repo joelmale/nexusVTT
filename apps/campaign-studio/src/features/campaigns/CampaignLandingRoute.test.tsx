@@ -90,7 +90,7 @@ describe('CampaignLandingRoute (CS-07 & CS-16)', () => {
     expect(screen.getByRole('textbox', { name: 'Campaign name' })).toBeInTheDocument();
   });
 
-  it('renders retry button and sign in message when authentication is required', async () => {
+  it('renders Sign in and continue, Retry, and Explore Ashes of Veyra when authentication is required', async () => {
     const user = userEvent.setup();
     const reload = vi.fn().mockResolvedValue(undefined);
     const context = createMockCampaignContext({
@@ -101,9 +101,20 @@ describe('CampaignLandingRoute (CS-07 & CS-16)', () => {
     renderLandingRoute(context);
 
     expect(screen.getByRole('heading', { name: 'Sign in to load campaigns' })).toBeInTheDocument();
+    const signInLink = screen.getByRole('link', { name: 'Sign in and continue' });
+    expect(signInLink).toHaveAttribute(
+      'href',
+      expect.stringContaining('/lobby?returnTo='),
+    );
     const retryBtn = screen.getByRole('button', { name: 'Retry' });
     await user.click(retryBtn);
     expect(reload).toHaveBeenCalledTimes(1);
+
+    const exploreBtn = screen.getByRole('button', { name: 'Explore Ashes of Veyra' });
+    await user.click(exploreBtn);
+    expect(screen.getByLabelText('Current path')).toHaveTextContent(
+      '/demo/ashes-of-veyra/overview',
+    );
   });
 
   it('renders retry button and error message when campaigns fail to load', async () => {

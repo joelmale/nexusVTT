@@ -366,7 +366,9 @@ describe('asset-service user asset routes', () => {
         .set('x-nexus-auth', SECRET);
       expect(res.status).toBe(200);
       expect(fs.existsSync(file)).toBe(false);
-      expect((await request(app).get(`/user/${userId}/assets`)).body.assets).toEqual([]);
+      const listRes = await request(app).get(`/user/${userId}/assets`);
+      expect(listRes.headers['cache-control']).toBe('private, no-store');
+      expect(listRes.body.assets).toEqual([]);
     });
   });
 

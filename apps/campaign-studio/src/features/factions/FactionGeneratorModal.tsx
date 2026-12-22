@@ -320,6 +320,7 @@ export function FactionGeneratorModal({
       // Step 1: Create each faction and optional key figures
       for (const faction of web.factions) {
         let leaderNpcId: string | undefined = undefined;
+        const createdNpcIds: string[] = [];
 
         // If creating NPCs, persist key figures first
         if (createNpcs && faction.keyFigures.length > 0) {
@@ -331,12 +332,15 @@ export function FactionGeneratorModal({
               motivation: figure.motivation,
               relationship: `Key figure of ${faction.name}. ${figure.personality}`,
               tags: ['Faction Leader', faction.name],
-              factionIds: [], // Will be backfilled
+              factionIds: [],
               locationIds: [],
               sessionIds: [],
             });
-
-            if (npcResult.ok && npcResult.id) {
+            if (!npcResult.ok) {
+              throw new Error(npcResult.error || `Failed to create NPC ${figure.name}.`);
+            }
+            if (npcResult.id) {
+              createdNpcIds.push(npcResult.id);
               if (figure.role === 'leader' && !leaderNpcId) {
                 leaderNpcId = npcResult.id;
               }
@@ -359,6 +363,17 @@ export function FactionGeneratorModal({
 
         if (!factionResult.ok || !factionResult.id) {
           throw new Error(factionResult.error || 'Failed to create faction.');
+        }
+
+        for (const npcId of createdNpcIds) {
+          const npcBackfill = await store.updateItem('npc', npcId, {
+            factionIds: [factionResult.id],
+          });
+          if (!npcBackfill.ok) {
+            throw new Error(
+              npcBackfill.error || 'Failed to link generated NPC to faction.',
+            );
+          }
         }
 
         tempToRealIdMap[faction.tempId] = factionResult.id;
@@ -389,10 +404,15 @@ export function FactionGeneratorModal({
           }
         }
 
-        await store.updateItem('faction', realId, {
+        const relResult = await store.updateItem('faction', realId, {
           alliedFactionIds,
           rivalFactionIds,
         });
+        if (!relResult.ok) {
+          throw new Error(
+            relResult.error || 'Failed to save faction relationships.',
+          );
+        }
       }
 
       setBusy(false);
@@ -704,13 +724,11 @@ export function FactionGeneratorModal({
                           }
                         />
                       </div>
-                      <div className={styles.field}>
-                        <span className={styles.fieldLabel}>
-                          Primary Asset / Vulnerability
-                        </span>
+                      <label className={styles.field}>
+                        <span className={styles.fieldLabel}>Primary Asset</span>
                         <input
                           className={styles.fieldInput}
-                          value={`${faction.primaryAsset} / Vuln: ${faction.vulnerability}`}
+                          value={faction.primaryAsset}
                           onChange={(e) =>
                             updateFactionField(
                               faction.tempId,
@@ -719,7 +737,21 @@ export function FactionGeneratorModal({
                             )
                           }
                         />
-                      </div>
+                      </label>
+                      <label className={styles.field}>
+                        <span className={styles.fieldLabel}>Vulnerability</span>
+                        <input
+                          className={styles.fieldInput}
+                          value={faction.vulnerability}
+                          onChange={(e) =>
+                            updateFactionField(
+                              faction.tempId,
+                              'vulnerability',
+                              e.target.value,
+                            )
+                          }
+                        />
+                      </label>
                     </div>
 
                     {/* Key Figures */}

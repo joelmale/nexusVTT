@@ -21,6 +21,9 @@ function createDependencies() {
       getObject: vi.fn(),
       getRevision: vi.fn(),
     },
+    campaigns: {
+      listCampaignMembers: vi.fn().mockResolvedValue([]),
+    },
     documentClient: {
       getDocument: vi.fn(),
     },
@@ -193,6 +196,18 @@ describe('CampaignPrepDependencyResolver', () => {
       status: 'available',
       objectType: 'asset',
     });
+
+    dependencies.userAssetCatalog.resolveAsset.mockImplementation(
+      async (uid: string) => (uid === 'co-dm-user' ? 'available' : 'missing'),
+    );
+    dependencies.campaigns.listCampaignMembers.mockResolvedValueOnce([
+      { userId: context.principalId, role: 'owner' },
+      { userId: 'co-dm-user', role: 'co-dm' },
+    ]);
+    await expect(resolver.resolve(reference, context)).resolves.toEqual({
+      status: 'available',
+      objectType: 'asset',
+    });
   });
 
   it('resolves a live rules entity at or beyond its pinned catalog version', async () => {
@@ -269,4 +284,34 @@ describe('CampaignPrepDependencyResolver', () => {
       status: 'unavailable',
     });
   });
+
+  it.each(['secret', 'inbox-note', 'custom-creature'] as const)(
+    'classifies %s campaign objects as campaign-entry (CSA-62)',
+    async (kind) => {
+      const objectId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+      const reference: CampaignObjectRef = {
+        target: 'campaign-object',
+        campaignId: context.campaignId,
+        id: objectId,
+        revision: 1,
+      };
+      dependencies.campaignPrep.getObject.mockResolvedValue({
+        id: objectId,
+        campaignId: context.campaignId,
+        kind,
+        status: 'draft',
+        currentRevision: 1,
+      });
+      dependencies.campaignPrep.getRevision.mockResolvedValue({
+        objectId,
+        revision: 1,
+        data: {},
+      });
+
+      await expect(resolver.resolve(reference, context)).resolves.toEqual({
+        status: 'available',
+        objectType: 'campaign-entry',
+      });
+    },
+  );
 });

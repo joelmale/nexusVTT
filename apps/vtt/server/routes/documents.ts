@@ -143,7 +143,9 @@ export function createDocumentRoutes(
    * Helper to fetch all campaigns a user is authorized for.
    */
   async function getUserAllowedCampaigns(userId: string): Promise<Set<string>> {
-    const campaigns = await db.getCampaignsByUser(userId);
+    const campaigns = db.campaigns?.getCampaignsForEditor
+      ? await db.campaigns.getCampaignsForEditor(userId)
+      : await db.getCampaignsByUser(userId);
     return new Set(campaigns.map(c => c.id));
   }
 

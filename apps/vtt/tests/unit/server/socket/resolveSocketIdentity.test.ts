@@ -84,6 +84,34 @@ describe('resolveSocketIdentity', () => {
     });
   });
 
+  it('drops deactivated authenticated user to anonymous', async () => {
+    db.getUserById.mockResolvedValueOnce({
+      id: 'suspended-user-1',
+      name: 'Suspended Alice',
+      isActive: false,
+    });
+
+    const session = { passport: { user: 'suspended-user-1' } };
+    const identity = await resolveSocketIdentity(session, db as unknown as DatabaseService);
+
+    expect(identity.userType).toBe('Anonymous');
+    expect(identity.uuid).not.toBe('suspended-user-1');
+  });
+
+  it('drops deactivated guest user to anonymous', async () => {
+    db.getUserById.mockResolvedValueOnce({
+      id: 'suspended-guest-1',
+      name: 'Suspended Guest',
+      isActive: false,
+    });
+
+    const session = { guestUser: { id: 'suspended-guest-1', name: 'Suspended Guest' } };
+    const identity = await resolveSocketIdentity(session, db as unknown as DatabaseService);
+
+    expect(identity.userType).toBe('Anonymous');
+    expect(identity.uuid).not.toBe('suspended-guest-1');
+  });
+
   it('handles DB exceptions gracefully without crashing', async () => {
     db.getUserById.mockRejectedValueOnce(new Error('DB failure'));
     db.createGuestUser.mockRejectedValueOnce(new Error('Insert failure'));

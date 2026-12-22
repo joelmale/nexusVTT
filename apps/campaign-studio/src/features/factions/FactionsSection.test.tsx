@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { Route, Routes } from 'react-router-dom';
 import { renderInSection, renderSection } from '@/features/section-shell/testUtils';
+import { PlayerViewProvider } from '@/features/player-view';
 import { getFixtureBundle } from '@/demo/fixture-registry';
 import { FactionsSection } from './FactionsSection';
 
@@ -340,6 +341,23 @@ describe('FactionsSection', () => {
       expect(screen.getByTestId(`faction-node-${testFaction.id}`)).toBeInTheDocument();
     });
 
+    it('hides Hidden Agenda in Player View preview (CSA-44)', () => {
+      const factionWithSecret = bundle.factions.find((f) => f.hiddenAgenda)!;
+      renderInSection(
+        <PlayerViewProvider initialActive>
+          <Routes>
+            <Route path="/demo/:slug/factions/:factionId" element={<FactionsSection />} />
+          </Routes>
+        </PlayerViewProvider>,
+        {
+          slug: 'ashes-of-veyra',
+          path: `/demo/ashes-of-veyra/factions/${factionWithSecret.id}`,
+        },
+      );
+      expect(screen.queryByText('Hidden Agenda')).toBeNull();
+      expect(screen.queryByText(factionWithSecret.hiddenAgenda!)).toBeNull();
+    });
+
     it('provides a Relationship Web header button in detail view to return to overview', async () => {
       const { user } = renderSection(`/demo/ashes-of-veyra/factions/${testFaction.id}`);
       const headerWebBtn = screen.getByTitle('View all faction relationships');
@@ -347,6 +365,53 @@ describe('FactionsSection', () => {
 
       await user.click(headerWebBtn);
       expect(screen.getByRole('heading', { name: 'Faction Overview' })).toBeInTheDocument();
+    });
+
+    it('opens Faction Relationship Web dialog when footer Relationship Web button is clicked and updates edges symmetrically (CSA-45, CSA-46)', async () => {
+      const updateItem = vi.fn().mockResolvedValue({ ok: true });
+      const b = getFixtureBundle('ashes-of-veyra')!;
+      const f0 = b.factions[0];
+      const f1 = b.factions[1];
+      const { user } = renderInSection(
+        <Routes>
+          <Route path="/campaigns/:campaignId/factions/:factionId" element={<FactionsSection />} />
+        </Routes>,
+        {
+          path: `/campaigns/c1/factions/${f0.id}`,
+          store: { bundle: b, editable: true, updateItem },
+        },
+      );
+
+      await user.click(
+        screen.getAllByRole('button', { name: /Relationship Web/i }).at(-1)!,
+      );
+      expect(
+        screen.getByRole('dialog', { name: 'Faction Relationship Web' }),
+      ).toBeInTheDocument();
+      await user.click(
+        screen.getByRole('button', { name: 'Close relationship web' }),
+      );
+
+      const relSelect = screen.getByRole('combobox', {
+        name: new RegExp(`Relationship with ${f1.name}`, 'i'),
+      });
+      expect(relSelect.querySelectorAll('option')).toHaveLength(3);
+      await user.selectOptions(relSelect, 'rival');
+
+      expect(updateItem).toHaveBeenCalledWith(
+        'faction',
+        f0.id,
+        expect.objectContaining({
+          rivalFactionIds: expect.arrayContaining([f1.id]),
+        }),
+      );
+      expect(updateItem).toHaveBeenCalledWith(
+        'faction',
+        f1.id,
+        expect.objectContaining({
+          rivalFactionIds: expect.arrayContaining([f0.id]),
+        }),
+      );
     });
   });
 });

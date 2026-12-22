@@ -296,12 +296,29 @@ export function buildSessionPlanModel(
     }),
     revision: plan.revision,
     steps: plan.steps.map((step) => {
+      const isSceneTemplate = (id?: string) =>
+        Boolean(id && bundle.sceneTemplates.some((item) => item.id === id));
+      const isCampaignMap = (id?: string) =>
+        Boolean(
+          id &&
+            !isSceneTemplate(id) &&
+            bundle.maps.some((item) => item.id === id),
+        );
       const location = bundle.locations.find(
         (item) => item.id === step.objectId,
       );
-      const map = bundle.maps.find(
-        (item) => item.id === (step.mapId || location?.mapId),
-      );
+      const resolvedMapId =
+        step.mapId ||
+        (isCampaignMap(step.objectId) ? step.objectId : undefined) ||
+        (isCampaignMap(step.sceneTemplateId)
+          ? step.sceneTemplateId
+          : undefined) ||
+        location?.mapId;
+      const map = bundle.maps.find((item) => item.id === resolvedMapId);
+      const rawSceneTemplateId =
+        step.sceneTemplateId ||
+        location?.sceneTemplateId ||
+        (isSceneTemplate(step.objectId) ? step.objectId : undefined);
       const encounter = bundle.encounters.find(
         (item) => item.id === step.objectId,
       );
@@ -319,12 +336,9 @@ export function buildSessionPlanModel(
             ? bundle.handouts.find((handout) => handout.id === step.objectId)
                 ?.body
             : undefined,
-        sceneTemplateId:
-          step.sceneTemplateId ||
-          location?.sceneTemplateId ||
-          (bundle.sceneTemplates.some((item) => item.id === step.objectId)
-            ? step.objectId
-            : undefined),
+        sceneTemplateId: isCampaignMap(rawSceneTemplateId)
+          ? undefined
+          : rawSceneTemplateId,
         mapId: map?.id,
         mapSettings: map && { grid: map.grid, lighting: map.lighting, fogPreset: map.fogPreset },
         mapAssetId: map?.imageAssetRef?.assetId,

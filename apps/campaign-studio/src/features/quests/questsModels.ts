@@ -242,6 +242,8 @@ export interface QuestDraft extends Record<string, unknown> {
   summary: string;
   giverNpcId: string;
   resolution: string;
+  factionIds: string[];
+  locationIds: string[];
   objectives: ObjectiveDraft[];
 }
 
@@ -256,6 +258,8 @@ export function toQuestDraft(
     summary: quest.summary ?? '',
     giverNpcId: quest.giverNpcId ?? '',
     resolution: quest.resolution ?? '',
+    factionIds: [...(quest.factionIds ?? [])],
+    locationIds: [...(quest.locationIds ?? [])],
     objectives: toObjectiveDrafts(objectivesFor(bundle, quest)),
   };
 }
@@ -278,6 +282,18 @@ export function buildQuestPatch(
   }
   if (next.resolution !== before.resolution) {
     patch.resolution = next.resolution.trim();
+  }
+  if (
+    JSON.stringify(next.factionIds ?? []) !==
+    JSON.stringify(before.factionIds ?? [])
+  ) {
+    patch.factionIds = next.factionIds ?? [];
+  }
+  if (
+    JSON.stringify(next.locationIds ?? []) !==
+    JSON.stringify(before.locationIds ?? [])
+  ) {
+    patch.locationIds = next.locationIds ?? [];
   }
   const nextObjectives = toServerObjectives(next.objectives);
   if (

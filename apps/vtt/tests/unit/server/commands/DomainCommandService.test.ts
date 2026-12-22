@@ -791,6 +791,156 @@ describe('DomainCommandService', () => {
         }),
       ).rejects.toThrow('Only the Dungeon Master can deploy encounters');
     });
+
+    it('honors fixed HP, group initiative, customName, and faction policies (CSA-29)', async () => {
+      mockDb.libraryObjects.getRevision.mockImplementation(async (id: string) => {
+        if (id === 'enc-template-1') {
+          return {
+            data: {
+              hpPolicy: 'fixed',
+              initiativePolicy: 'group',
+              groups: [
+                {
+                  id: 'grp-1',
+                  monsterRef: { kind: 'monster', id: 'm-goblin', revision: 1 },
+                  count: 2,
+                  faction: 'neutral',
+                  customName: 'Dock Sentry',
+                },
+              ],
+            },
+          };
+        }
+        return {
+          data: {
+            name: 'Goblin',
+            hitPoints: { average: 7, policy: 'fixed', fixed: 19 },
+            armorClass: [{ value: 15 }],
+            speed: { walk: 30 },
+            abilities: { dex: { score: 14, modifier: 2 } },
+          },
+        };
+      });
+
+      await service.execute(deployCommand, {
+        principalId: 'dm-1',
+        isDm: true,
+      });
+
+      expect(mockDb.campaignActors.createActor).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          name: 'Dock Sentry #1',
+          currentHp: 19,
+          maxHp: 19,
+          payload: expect.objectContaining({ faction: 'neutral' }),
+        }),
+        expect.any(String),
+        mockClient,
+      );
+      expect(mockDb.campaignActors.createActor).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          name: 'Dock Sentry #2',
+          currentHp: 19,
+          maxHp: 19,
+          payload: expect.objectContaining({ faction: 'neutral' }),
+        }),
+        expect.any(String),
+        mockClient,
+      );
+
+      const runArg = mockDb.encounterRuns.createRun.mock.calls[0][0] as {
+        participants: Array<{ initiativeRoll: number }>;
+      };
+      expect(runArg.participants).toHaveLength(2);
+      expect(runArg.participants[0]!.initiativeRoll).toBeGreaterThan(0);
+      expect(runArg.participants[0]!.initiativeRoll).toBe(
+        runArg.participants[1]!.initiativeRoll,
+      );
+    });
+
+    it('honors roll-on-deploy HP deterministically and preserves manual initiative as 0 on StartEncounter', async () => {
+      mockDb.libraryObjects.getRevision.mockImplementation(async (id: string) => {
+        if (id === 'enc-template-1') {
+          return {
+            data: {
+              hpPolicy: 'roll-on-deploy',
+              initiativePolicy: 'manual',
+              groups: [
+                {
+                  id: 'grp-1',
+                  monsterRef: { kind: 'monster', id: 'm-ogre', revision: 1 },
+                  count: 2,
+                  faction: 'hostile',
+                },
+              ],
+            },
+          };
+        }
+        return {
+          data: {
+            name: 'Ogre',
+            hitPoints: { average: 59, formula: '7d10+21' },
+            armorClass: [{ value: 11 }],
+            speed: { walk: 40 },
+          },
+        };
+      });
+
+      await service.execute(deployCommand, {
+        principalId: 'dm-1',
+        isDm: true,
+      });
+
+      const firstHp = mockDb.campaignActors.createActor.mock.calls[0][0].maxHp;
+      const secondHp = mockDb.campaignActors.createActor.mock.calls[1][0].maxHp;
+      expect(firstHp).toBeGreaterThanOrEqual(28);
+      expect(firstHp).toBeLessThanOrEqual(91);
+      expect(secondHp).toBeGreaterThanOrEqual(28);
+
+      const createdRun = mockDb.encounterRuns.createRun.mock.calls[0][0] as {
+        id: string;
+        participants: Array<{
+          actorId: string;
+          initiativeRoll: number;
+          manualInitiative?: boolean;
+        }>;
+      };
+      expect(createdRun.participants[0]!.initiativeRoll).toBe(0);
+      expect(createdRun.participants[0]!.manualInitiative).toBe(true);
+
+      // StartEncounter must keep manual participants at 0 instead of rolling randomly.
+      mockDb.encounterRuns.getRunById.mockResolvedValueOnce({
+        id: createdRun.id,
+        stage: 'deployed',
+        participants: createdRun.participants,
+      });
+      await service.execute(
+        {
+          commandId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+          protocolVersion: '1.0',
+          campaignId: '22222222-2222-4222-8222-222222222222',
+          issuerUserId: 'dm-1',
+          timestamp: new Date().toISOString(),
+          expectedActorVersions: {},
+          payload: { type: 'StartEncounter', encounterRunId: createdRun.id },
+        },
+        { principalId: 'dm-1', isDm: true },
+      );
+
+      expect(mockDb.encounterRuns.updateRun).toHaveBeenCalledWith(
+        createdRun.id,
+        expect.objectContaining({
+          stage: 'active',
+          participants: [
+            expect.objectContaining({ initiativeRoll: 0, manualInitiative: true }),
+            expect.objectContaining({ initiativeRoll: 0, manualInitiative: true }),
+          ],
+        }),
+        mockClient,
+      );
+    });
   });
 
   describe('StartEncounter', () => {

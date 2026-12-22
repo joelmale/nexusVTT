@@ -3,6 +3,7 @@ import { Route, Routes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
 
 import { getFixtureBundle } from '@/demo/fixture-registry';
+import { PlayerViewProvider } from '@/features/player-view';
 import {
   renderInSection,
   renderSection,
@@ -184,5 +185,103 @@ describe('QuestsSection', () => {
     const pinButton = within(header).getByRole('button', { name: 'Pin' });
     await user.click(pinButton);
     expect(togglePin).toHaveBeenCalledWith('quest-find-ember-key');
+  });
+
+  it('hides incomplete quest resolution, unresolved clues, and DM-only rewards in Player View (CSA-44)', () => {
+    const bundle = getFixtureBundle('ashes-of-veyra')!;
+    const q = bundle.quests[0];
+    const obj = bundle.objectives.find((o) => o.questId === q.id)!;
+    const customBundle = {
+      ...bundle,
+      quests: bundle.quests.map((item) =>
+        item.id === q.id
+          ? {
+              ...item,
+              status: 'active' as const,
+              resolution: 'Secret ending spoiler',
+            }
+          : item,
+      ),
+      objectives: bundle.objectives.map((item) =>
+        item.id === obj.id
+          ? { ...item, clueIds: ['clue-hidden', 'clue-shown'] }
+          : item,
+      ),
+      clues: [
+        {
+          id: 'clue-hidden',
+          campaignId: bundle.campaign.id,
+          title: 'Hidden Cult Ledger',
+          meaning: 'Hidden',
+          sourceHandoutIds: [],
+          relatedQuestIds: [q.id],
+          locationIds: [],
+          sessionIds: [],
+          status: 'unresolved' as const,
+        },
+        {
+          id: 'clue-shown',
+          campaignId: bundle.campaign.id,
+          title: 'Public Seal',
+          meaning: 'Shown',
+          sourceHandoutIds: [],
+          relatedQuestIds: [q.id],
+          locationIds: [],
+          sessionIds: [],
+          status: 'resolved' as const,
+        },
+      ],
+      items: [
+        {
+          id: 'item-secret',
+          campaignId: bundle.campaign.id,
+          name: 'DM Cursed Crown',
+          itemType: 'wondrous' as const,
+          rarity: 'rare' as const,
+          requiresAttunement: false,
+          questIds: [q.id],
+          holder: { id: 'npc-1', kind: 'npc' as const },
+          visibility: 'dm-only' as const,
+          discovered: false,
+        },
+      ],
+    };
+
+    renderInSection(
+      <PlayerViewProvider initialActive>
+        {withQuestParam('/demo/ashes-of-veyra')}
+      </PlayerViewProvider>,
+      {
+        slug: 'ashes-of-veyra',
+        path: `/demo/ashes-of-veyra/quests/${q.id}`,
+        store: { bundle: customBundle },
+        singlePane: false,
+      },
+    );
+    expect(screen.queryByText('Secret ending spoiler')).toBeNull();
+    expect(screen.queryByText('DM Cursed Crown')).toBeNull();
+    expect(screen.queryByText('Public Seal')).toBeInTheDocument();
+  });
+
+  it('edits quest-level factionIds and locationIds in QuestForm (CSA-48)', async () => {
+    const updateItem = vi.fn().mockResolvedValue({ ok: true });
+    const bundle = getFixtureBundle('ashes-of-veyra')!;
+    const faction = bundle.factions[0];
+    const location = bundle.locations[0];
+    const { user } = renderInSection(withQuestParam('/campaigns/campaign-blank'), {
+      path: '/campaigns/campaign-blank/quests/quest-find-ember-key',
+      store: { editable: true, updateItem },
+      singlePane: false,
+    });
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    await user.click(screen.getByLabelText(`Quest faction ${faction.name}`));
+    await user.click(screen.getByLabelText(`Quest location ${location.name}`));
+    await user.click(screen.getByRole('button', { name: 'Done' }));
+    expect(updateItem).toHaveBeenCalledWith('quest', 'quest-find-ember-key', {
+      factionIds: expect.any(Array),
+    });
+    expect(updateItem).toHaveBeenCalledWith('quest', 'quest-find-ember-key', {
+      locationIds: expect.any(Array),
+    });
   });
 });

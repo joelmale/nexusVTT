@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHandoutUrlResolver } from '../../../../server/routes/handoutAssetUrl.js';
+import {
+  createHandoutUrlResolver,
+  resolveCampaignAssetMetadata,
+} from '../../../../server/routes/handoutAssetUrl.js';
 
 function listing(assets: Array<{ id: string; fullImage?: string }>, ok = true) {
   return vi.fn().mockResolvedValue({
@@ -69,5 +72,41 @@ describe('createHandoutUrlResolver', () => {
     expect(vi.mocked(fetchImpl).mock.calls[0][0]).toMatch(
       /\/user\/u1\/assets$/,
     );
+  });
+
+  it('resolves handout and map metadata across campaign co-DM accounts', async () => {
+    const fetchImpl = vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.includes('/user/co-dm/assets')
+          ? {
+              assets: [
+                {
+                  id: 'shared-handout',
+                  fullImage: 'users/co-dm/handout.webp',
+                  dimensions: { width: 1024, height: 768 },
+                },
+              ],
+            }
+          : { assets: [] },
+    })) as unknown as typeof fetch;
+
+    const resolve = createHandoutUrlResolver('http://assets', fetchImpl);
+    await expect(
+      resolve('owner', 'shared-handout', ['co-dm']),
+    ).resolves.toBe('/users/co-dm/handout.webp');
+
+    await expect(
+      resolveCampaignAssetMetadata(
+        ['owner', 'co-dm'],
+        'shared-handout',
+        'http://assets',
+        fetchImpl,
+      ),
+    ).resolves.toEqual({
+      url: '/users/co-dm/handout.webp',
+      width: 1024,
+      height: 768,
+    });
   });
 });
