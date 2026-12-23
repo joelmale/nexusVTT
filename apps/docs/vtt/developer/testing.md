@@ -83,9 +83,19 @@ the managed stack is active.
 
 ## CI behavior
 
-The GitHub Actions smoke job installs only Chromium, uses one worker for
-deterministic service restarts, retries a failed test once, and uploads the
-Playwright report whether the suite passes or fails.
+Pull requests and pushes to `main` run VTT lint, type-check, import cycles,
+dice asset verification, builds, three sharded unit-test jobs (with advisory
+aggregate coverage), Chromium UI layout tests, and asset-service tests when
+affected. When the `gateway` target is affected, `ci.yml` (`studio-journeys`)
+also runs the Campaign Studio PostgreSQL integration suites, demo suite, and
+managed `studio-authoring` and `studio-deployment` E2E specs with zero retries;
+`delivery.yml` re-runs those managed Studio specs against the candidate image
+digests before promoting release tags.
+
+The full managed Playwright smoke suite (`npm run test:e2e`, one worker, one CI
+retry) and the Docker PostgreSQL integration stack (`docker-compose.test.yml`)
+run weekly in `.github/workflows/nightly.yml` (Mondays at 05:30 UTC) and on
+manual dispatch.
 
 For repository-level transaction coverage with a real database, run:
 
@@ -132,8 +142,10 @@ duplicate deliveries, ordering or hash errors, convergence failures, durable
 database/journal failures, or breached ACK/reconnect percentiles. The JSON
 report is written under `test-results/`.
 
-The nightly workflow is `.github/workflows/multiplayer-soak.yml`. The protected
-staging workflow applies all multiplayer migrations and runs a four-hour
-50-room profile; see
-`apps/docs/vtt/operations/multiplayer-observability.md` for environment configuration,
-SLOs, and alert response.
+The reusable soak workflow is `.github/workflows/multiplayer-soak.yml`. It is
+invoked weekly by `.github/workflows/nightly.yml` (Mondays at 05:30 UTC, with
+10 rooms, 4 clients per room, 10-minute duration, 20 events/sec, and chaos
+enabled) and supports on-demand runs via `workflow_dispatch`. See
+[CI test catalog](/platform/ci-test-catalog) for all automated jobs and
+`apps/docs/vtt/operations/multiplayer-observability.md` for environment
+configuration, SLOs, and alert response.

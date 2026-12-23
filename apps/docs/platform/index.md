@@ -21,7 +21,11 @@ section.
 ## Start here
 
 - [Repository front door](https://github.com/joelmale/nexusVTT)
-- [November stabilization handoff](operations/november-2026-stabilization.md)
+- [CI/CD pipeline architecture](ci-cd-pipelines.md)
+- [CI test catalog](ci-test-catalog.md)
 - [Dependency policy](dependency-policy.md)
+- [Private admin control plane](private-admin-control-plane.md)
+- [Observability runbook](observability-runbook.md)
+- [November stabilization handoff](operations/november-2026-stabilization.md)
 - [Object models, database tables, and application data flow](object-models-and-data-flow.md)
 - [NexusCodex integration](integrations/NEXUSCODEX_INTEGRATION.md)

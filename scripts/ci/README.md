@@ -117,9 +117,10 @@ candidate runs cannot replace it.
 
 For documentation changes, the main-branch CI run packages the already
 type-checked and built site as its `github-pages` artifact. Delivery downloads
-that artifact by the exact validation run ID, re-stages the same payload in the
-trusted delivery run, and deploys it without another documentation build.
-Manual candidate delivery never deploys Pages.
+that artifact by the exact validation run ID and re-stages the same payload in
+the trusted delivery run. If the artifact download fails, `build-docs` falls
+back to checking out `source_sha`, running `npm run test:docs`, and uploading a
+fresh Pages artifact. Manual candidate delivery never deploys Pages.
 
 `image-provenance.mjs` writes the per-image companion manifest uploaded with
 each SBOM. It rejects a wrong or missing source revision, malformed digest,
@@ -162,3 +163,21 @@ GATEWAY_IMAGE=nginx:1.31-alpine bash scripts/ci/gateway-route-matrix.sh
 
 It works from Git Bash on Windows as well; allow a few minutes there, because
 each probe is a separate `docker exec`.
+
+# Other CI scripts
+
+| Script | Purpose |
+| --- | --- |
+| `preflight.mjs` | Runs local CI preflight (`npm run ci:preflight`): workspace lock, service catalog, Docker contracts, singleton deps, startup migrations, `test:ci-contracts`, and `actionlint` |
+| `service-catalog.mjs` | Validates `.github/ci/affected-targets.json` schema, paths, Dockerfiles, and Codex service inventory |
+| `affected-targets.mjs` | Resolves changed targets, dependency fanout, and CI/Delivery matrices from the catalog |
+| `validate-docker-build-contracts.mjs` | Verifies Dockerfile contexts, copy paths, and lockfile contracts |
+| `check-singleton-deps.mjs` | Prevents incompatible duplicate copies of singleton packages (for example `pdfjs-dist`) |
+| `check-startup-migrations.mjs` | Local preflight check for startup migration invariants |
+| `coverage-manifest.mjs` / `coverage-warn.mjs` | Validates sharded Vitest coverage provenance and warns against `apps/vtt/coverage-targets.json` |
+| `last-promoted-release.mjs` | Finds the last promoted release SHA so superseded pushes stay in the next Delivery diff |
+| `verify-studio-report.mjs` | Verifies Campaign Studio Playwright JSON reports (`demo` / `live`) have every required scenario passing once with zero retries |
+| `run-actionlint.mjs` | Runs local `actionlint` (`ACTIONLINT_BIN` or `PATH`), falling back to `rhysd/actionlint:1.7.12` in Docker |
+
+For pipeline topology and developer troubleshooting, see
+`apps/docs/platform/ci-cd-pipelines.md` and `apps/docs/platform/ci-test-catalog.md`.
