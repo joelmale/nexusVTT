@@ -7,6 +7,7 @@ const required = {
     'Studio closes DM discovery surfaces in Player View',
   ],
   live: [
+    'signed-out Studio demo opens and reloads beside its static map',
     'Studio authors and reloads a session through real persistence',
     'Studio toolkit persists compendium items with a holder, inbox notes, and object pins',
     'Studio publishes linked map, handout and encounter and runs their real VTT actions',

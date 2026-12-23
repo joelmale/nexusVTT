@@ -50,6 +50,7 @@ async function startApp(
               title: 'Harbor Map',
               visibility: 'players',
               publicText: 'Map',
+              notes: 'Private notes',
               assetRef: { assetId: 'harbor-map' },
             },
           ],
@@ -363,6 +364,35 @@ describe('campaignActors routes', () => {
       expect(data.receipt).toEqual(mockReceipt);
     });
 
+    it.each([
+      ['co-DM', 'owner', 'Harbor Map'],
+      ['mismatched title', 'test-user-1', 'Private notes'],
+    ])(
+      'rejects a reveal from a %s before broadcasting',
+      async (_, dmId, title) => {
+        ctx = await startApp({ dmId, authorized: true });
+        const response = await fetch(`${ctx.baseUrl}/api/commands`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-room-id': 'ROOM42',
+          },
+          body: JSON.stringify({
+            ...validCommand,
+            payload: {
+              type: 'RevealHandout',
+              assetRef: { target: 'asset', assetId: 'harbor-map' },
+              stepId: validActorId,
+              title,
+            },
+          }),
+        });
+        expect(response.status).toBe(403);
+        expect(ctx.db.domainCommands.execute).not.toHaveBeenCalled();
+        expect(ctx.broadcastToRoom).not.toHaveBeenCalled();
+      },
+    );
+
     it('broadcasts a revealed handout after the command commits', async () => {
       ctx = await startApp();
       const revealCommand: DomainCommand = {
@@ -418,6 +448,8 @@ describe('campaignActors routes', () => {
         data: Record<string, unknown>;
       };
       expect(broadcast.data).not.toHaveProperty('url');
+      expect(broadcast.data.publicText).toBe('Map');
+      expect(JSON.stringify(broadcast.data)).not.toContain('Private notes');
     });
 
     it('includes a viewable image url when the handout asset resolves', async () => {

@@ -44,6 +44,9 @@ discards the entire local draft.
   Keep clues private. For a reveal, write a separate Note, select **All
   players**, and choose that handout in the planner. Verify its title and text
   before sharing. Republish older handout steps that lack explicit public text.
+  A co-DM can publish the plan. Only the table owner can reveal the handout.
+  Players receive the reviewed text from the activated revision even when the
+  file belongs to the co-DM. They can reopen it from **Rolls** in Simple Mode.
 - As the table owner, open **Session Run Sheet** and **Record outcome**.
   Save privately to the Studio Inbox. In the next session planner, use
   **DM Prep & Readiness** and **Add to private recap**. Review the player

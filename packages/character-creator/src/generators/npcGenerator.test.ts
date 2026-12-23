@@ -26,7 +26,7 @@ describe('npcGenerator', () => {
       'Neutral Good',
       'Chaotic Good',
       'Lawful Neutral',
-      'Neutral',
+      'True Neutral',
       'Chaotic Neutral',
       'Lawful Evil',
       'Neutral Evil',
