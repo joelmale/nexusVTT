@@ -27,6 +27,18 @@ const preview = result(
   'passed',
 );
 const clue = result(title, 'passed');
+it('requires the deployed demo route alongside live authoring and delivery', () => {
+  const live = [
+    'Studio authors and reloads a session through real persistence',
+    'Studio toolkit persists compendium items with a holder, inbox notes, and object pins',
+    'Studio publishes linked map, handout and encounter and runs their real VTT actions',
+  ].map((name) => result(name, 'passed'));
+  const route =
+    'signed-out Studio demo opens and reloads beside its static map';
+  expect(check(live, {}, 'live')).toBe(1);
+  expect(check([...live, result(route, 'skipped')], {}, 'live')).toBe(1);
+  expect(check([...live, result(route, 'passed')], {}, 'live')).toBe(0);
+});
 it('requires a clean, complete report for the requested suite', () => {
   expect(check([preview, clue])).toBe(0);
   expect(check([preview, clue], {}, 'live')).toBe(1);

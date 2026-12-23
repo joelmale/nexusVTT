@@ -119,7 +119,7 @@ export const SimpleDiceDrawer: React.FC<SimpleDiceDrawerProps> = ({
           <ul className={styles.list}>
             {handouts.map((handout) => (
               <li key={handout.id}>
-                {handout.url ? (
+                {handout.url || handout.publicText ? (
                   <button
                     type="button"
                     className={styles.handout}

@@ -105,14 +105,15 @@ export function registerCampaignActorRoutes(
   getSocketManager?: SocketManagerProvider,
   resolveHandoutUrl: HandoutUrlResolver = createHandoutUrlResolver(),
 ): void {
-  async function checkReveal(
+  async function reviewReveal(
     command: ReturnType<typeof domainCommandSchema.parse>,
+    isDm: boolean,
     room?: string,
-  ): Promise<{ allowed: boolean; publicText?: string }> {
+  ): Promise<{ publicText?: string } | null> {
     const payload = command.payload;
-    if (payload.type !== 'RevealHandout' || !payload.stepId) {
-      return { allowed: true };
-    }
+    if (payload.type !== 'RevealHandout') return {};
+    if (!isDm) return null;
+    if (!payload.stepId) return {};
     const active =
       (await db.campaignPrep.getActiveSessionPlanActivation(
         command.campaignId,
@@ -126,14 +127,16 @@ export function registerCampaignActorRoutes(
     const step = active?.plan.steps.find((item) => item.id === payload.stepId);
     const publicText =
       step?.type === 'share-handout' ? step.publicText?.trim() : undefined;
-    const allowed = Boolean(
-      step?.type === 'share-handout' &&
-        step.visibility === 'players' &&
-        publicText &&
-        step.assetRef.assetId === payload.assetRef.assetId &&
-        step.title === payload.title,
-    );
-    return allowed && publicText ? { allowed: true, publicText } : { allowed: false };
+    if (
+      step?.type !== 'share-handout' ||
+      step.visibility !== 'players' ||
+      !publicText ||
+      step.assetRef.assetId !== payload.assetRef.assetId ||
+      step.title !== payload.title
+    ) {
+      return null;
+    }
+    return { publicText };
   }
 
   async function authorize(
@@ -326,17 +329,12 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
-      const revealCheck =
-        command.payload.type === 'RevealHandout'
-          ? await checkReveal(
-              command,
-              requestRoomId(req.headers['x-room-id']),
-            )
-          : { allowed: true };
-      if (
-        command.payload.type === 'RevealHandout' &&
-        (!access.isDm || !revealCheck.allowed)
-      ) {
+      const reviewed = await reviewReveal(
+        command,
+        access.isDm,
+        requestRoomId(req.headers['x-room-id']),
+      );
+      if (!reviewed) {
         return res
           .status(403)
           .json({ error: 'Review and republish the handout before sharing.' });
@@ -363,7 +361,7 @@ export function registerCampaignActorRoutes(
         duplicate,
         resolveHandoutUrl,
         db,
-        revealCheck.publicText,
+        reviewed.publicText,
       );
 
       invalidateCampaignActors(
@@ -411,17 +409,12 @@ export function registerCampaignActorRoutes(
       );
       if (!access) return;
 
-      const revealCheck =
-        command.payload.type === 'RevealHandout'
-          ? await checkReveal(
-              command,
-              requestRoomId(req.headers['x-room-id']),
-            )
-          : { allowed: true };
-      if (
-        command.payload.type === 'RevealHandout' &&
-        (!access.isDm || !revealCheck.allowed)
-      ) {
+      const reviewed = await reviewReveal(
+        command,
+        access.isDm,
+        requestRoomId(req.headers['x-room-id']),
+      );
+      if (!reviewed) {
         return res
           .status(403)
           .json({ error: 'Review and republish the handout before sharing.' });
@@ -447,7 +440,7 @@ export function registerCampaignActorRoutes(
         duplicate,
         resolveHandoutUrl,
         db,
-        revealCheck.publicText,
+        reviewed.publicText,
       );
 
       invalidateCampaignActors(

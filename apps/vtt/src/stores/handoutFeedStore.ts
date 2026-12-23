@@ -64,7 +64,7 @@ export function recordRevealedHandout(data: unknown): void {
       : undefined;
   const publicText =
     typeof data.publicText === 'string' && data.publicText.trim()
-      ? data.publicText.trim()
+      ? data.publicText.trim().slice(0, 200_000)
       : undefined;
   useHandoutFeedStore
     .getState()
