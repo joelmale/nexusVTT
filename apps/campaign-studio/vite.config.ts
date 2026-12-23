@@ -47,9 +47,18 @@ export default defineConfig({
     },
     rollupOptions: {
       output: {
-        manualChunks: {
-          'react-vendor': ['react', 'react-dom', 'react-router-dom'],
-          'zod-vendor': ['zod']
+        manualChunks(id) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            /\/node_modules\/(react|react-dom|react-router-dom)\//.test(
+              normalized,
+            )
+          ) {
+            return 'react-vendor';
+          }
+          if (normalized.includes('/node_modules/zod/')) {
+            return 'zod-vendor';
+          }
         }
       }
     }

@@ -13,7 +13,6 @@ import {
   descendantIds,
   filterLocations,
   flattenTree,
-  filterLocations,
   locationDraft,
   locationPatch,
   mapChipsFor,
