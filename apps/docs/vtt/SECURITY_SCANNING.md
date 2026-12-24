@@ -1,194 +1,83 @@
-# Security Scanning Setup Guide
+# Security Scanning Guide
 
-This project includes comprehensive security scanning via GitHub Actions. Here's how to set up and manage the security tools.
+Nexus runs automated static analysis, dependency vulnerability scanning,
+container image scanning, and SBOM generation through the reusable workflow
+`.github/workflows/security-reusable.yml`.
 
-## Security Tools Included
+For full pipeline topology and gating rules, see
+[CI/CD pipeline architecture](/platform/ci-cd-pipelines), the
+[CI test catalog](/platform/ci-test-catalog), and
+[Dependency policy](/platform/dependency-policy).
 
-1. **CodeQL** - GitHub's code analysis (✅ No setup needed)
-2. **Snyk** - Vulnerability scanning (⚙️ Requires token)
-3. **Trivy** - Container scanning (✅ No setup needed)
-4. **OWASP Dependency Check** - Dependency vulnerabilities (✅ No setup needed)
-5. **TruffleHog** - Secret scanning (✅ No setup needed)
-6. **Gitleaks** - Secret detection (✅ No setup needed)
+## Active scanners
 
-## Quick Setup: Snyk Token
+1. **CodeQL (`v4.39.7`)** — static analysis (SAST) for
+   `javascript-typescript` using `build-mode: none` and the `security-extended`
+   query suite configured in `.github/codeql-config.yml`.
+2. **Trivy (`v0.74.0` via `aquasecurity/trivy-action@v0.36.0`)** — scans both:
+   - the repository filesystem (`skip-dirs: apps/vtt/public,node_modules/.cache`),
+     uploading `CRITICAL,HIGH,MEDIUM` SARIF (`trivy-fs-scan`) and enforcing a
+     blocking table check on **fixed** `CRITICAL,HIGH` findings
+     (`ignore-unfixed: true`, `.trivyignore`);
+   - release container images, uploading `CRITICAL,HIGH` SARIF
+     (`trivy-container-<name>`) and enforcing the same fixed `CRITICAL,HIGH`
+     policy unless the image is marked `securityAdvisory: true` in
+     `.github/ci/affected-targets.json` (currently `codex-ocr`).
+3. **Provenance and CycloneDX SBOMs** — `scripts/ci/image-provenance.mjs`
+   verifies image revision labels, digests, platforms, and that release
+   `frontend` images set `org.nexusvtt.frontend.delta-sync=false`. Non-PR runs
+   generate `sbom-*.cdx.json` CycloneDX SBOMs (90-day retention).
 
-Snyk requires an API token to run scans:
+Both `delivery.yml` and `security-reusable.yml` pass
+`APK_REFRESH=$(date -u +%Y-%m-%d)` during image builds so daily Alpine OS
+package updates are not masked by stale GHCR `:buildcache` layers.
 
-### Step 1: Get Your Snyk Token
+## Where scans run
 
-1. Go to [snyk.io](https://snyk.io) and create a free account
-2. Navigate to **Account Settings** → **General** → **API Token**
-3. Click **Show** and copy your token
+| Lane | Workflow | Scope | Gating behavior |
+| --- | --- | --- | --- |
+| PR and push | `.github/workflows/ci.yml` (`security`) | CodeQL, Trivy fs, and affected non-advisory container images (Dependabot `npm_and_yarn` and `github_actions` PRs skip image builds) | **Advisory** in `All required checks` (emits a warning annotation); CodeQL/Code Scanning also reports separately |
+| Delivery (`main`) | `.github/workflows/delivery.yml` (`security`) | Exact published immutable `sha-` or `candidate-` images (`repository_scan: false`, relying on exact-SHA CI repo scans) | **Blocking** before image promotion and GitHub Pages deployment |
+| Weekly | `.github/workflows/nightly.yml` (`security`, Mon 05:30 UTC) | Full CodeQL, Trivy fs, and every release image including advisory `codex-ocr` + SBOMs | Non-blocking sweep |
+| Release | `.github/workflows/security.yml` | Full scan for published GitHub release tag (or manual exact SHA); attaches `sbom-*.cdx.json` to the release | Blocking for SBOM attachment |
 
-### Step 2: Add to GitHub Secrets
+## Viewing results
 
-1. Go to your repository on GitHub
-2. Click **Settings** → **Secrets and variables** → **Actions**
-3. Click **New repository secret**
-4. Add:
-   - **Name:** `SNYK_TOKEN`
-   - **Value:** Your Snyk API token
-5. Click **Add secret**
+- **GitHub Security tab → Code scanning alerts:** filter by SARIF category
+  (`/language:javascript-typescript`, `trivy-fs-scan`, or
+  `trivy-container-<name>`).
+- **Workflow artifacts:** download `image-provenance-<name>-<sha>` (30d on PRs)
+  or `sbom-<name>-<sha>` (90d on non-PR runs). Published GitHub Releases also
+  attach `*.cdx.json` directly as release assets.
 
-### Step 3: Re-run Failed Workflow
+## Remediating findings
 
-Once the token is added, the security scans will pass.
+### Fixed npm CVEs reported by Trivy
 
----
+1. Inspect the dependency path from the repository root with
+   `npm ls <package> --all`.
+2. Update the direct dependency when possible, or add/bump an entry in root
+   `package.json` `overrides` (see
+   [Dependency policy](/platform/dependency-policy)).
+3. Run `npm update <package>`, then `npm run check:workspace-lock` and
+   `npm run check:singleton-deps`.
 
-## What Each Tool Scans
+### Unfixed CVEs
 
-### CodeQL (SAST - Static Application Security Testing)
+Only add a CVE to `.trivyignore` when **no upstream fix is available** (the
+blocking check already passes `ignore-unfixed: true`). Keep a concise comment
+explaining why each entry exists and remove it once an upstream patch ships.
 
-- **What:** Analyzes source code for security vulnerabilities
-- **Languages:** JavaScript, TypeScript
-- **Setup:** None required (GitHub native)
-- **Reports:** GitHub Security tab
+### Container scan build failures
 
-### Snyk
-
-- **What:** Scans code and dependencies for known vulnerabilities
-- **Coverage:**
-  - Snyk Code: Static code analysis
-  - Snyk Open Source: Dependency vulnerabilities
-- **Setup:** Requires `SNYK_TOKEN` secret
-- **Reports:** GitHub Security tab + Snyk dashboard
-
-### Trivy
-
-- **What:** Scans Docker images for vulnerabilities
-- **Coverage:** OS packages, application dependencies
-- **Setup:** None required
-- **Reports:** GitHub Security tab
-
-### OWASP Dependency Check
-
-- **What:** Identifies known vulnerabilities in dependencies
-- **Coverage:** npm packages
-- **Setup:** None required
-- **Reports:** Downloadable artifact in workflow run
-
-### TruffleHog
-
-- **What:** Scans git history for secrets
-- **Coverage:** API keys, tokens, credentials in commits
-- **Setup:** None required
-- **Reports:** Job logs
-
-### Gitleaks
-
-- **What:** Another secret scanner (complementary to TruffleHog)
-- **Coverage:** Secrets in code and commits
-- **Setup:** None required
-- **Reports:** Job summary
-
----
-
-## Viewing Security Results
-
-### GitHub Security Tab
-
-1. Go to your repository on GitHub
-2. Click **Security** tab
-3. View **Code scanning alerts** for CodeQL, Snyk, and Trivy findings
-
-### Workflow Artifacts
-
-Some tools generate downloadable reports:
-
-- **OWASP Dependency Check:** HTML report in workflow artifacts
-- **License Report:** JSON file in workflow artifacts
-
----
-
-## Disabling Security Tools
-
-If you want to disable specific security tools, edit `.github/workflows/security.yml`:
-
-### Disable Snyk Only
-
-Comment out or remove the `snyk` job:
-
-```yaml
-# snyk:
-#   name: Snyk Security Scan
-#   ...
-```
-
-### Disable All Security Scans
-
-Delete or disable the workflow:
+Test the failing image build locally from the repository root using the context
+and Dockerfile defined in `.github/ci/affected-targets.json`, for example:
 
 ```bash
-# Disable by renaming
-mv .github/workflows/security.yml .github/workflows/security.yml.disabled
+docker build -f apps/vtt/docker/backend.Dockerfile .
 ```
 
-### Disable for Specific Branches
+### CodeQL alerts
 
-Modify the workflow trigger:
-
-```yaml
-on:
-  push:
-    branches: [main] # Only run on main, not develop
-```
-
----
-
-## Security Scan Schedule
-
-The security workflow runs:
-
-- **Daily at 2 AM UTC** (scheduled scan)
-- **On every push** to `main` or `develop`
-- **On pull requests** to `main`
-- **Manually** via workflow dispatch
-
----
-
-## Troubleshooting
-
-### Snyk: "Path does not exist: snyk-code.sarif"
-
-**Cause:** Missing `SNYK_TOKEN` secret
-
-**Fix:** Add the token as described in the Quick Setup section above
-
-### Container Scans Fail
-
-**Cause:** Docker build errors
-
-**Fix:**
-
-1. Test Docker builds locally: `docker build -f apps/vtt/docker/backend.Dockerfile apps/vtt`
-2. Check the workflow logs for build errors
-3. Fix any Dockerfile issues
-
-### License Check Fails
-
-**Cause:** New dependency with incompatible license
-
-**Fix:**
-
-1. Check workflow logs for the offending package
-2. Either remove the package or update the allowed licenses list in `security.yml` line 206
-
----
-
-## Best Practices
-
-1. **Review alerts regularly** - Check the Security tab weekly
-2. **Fix high/critical vulnerabilities** - Prioritize severe issues
-3. **Keep dependencies updated** - Run `npm audit` and `npm update` regularly
-4. **Don't commit secrets** - Use environment variables and `.gitignore`
-5. **Enable Dependabot** - GitHub → Settings → Security → Enable Dependabot alerts
-
----
-
-## Need Help?
-
-- 🔒 [GitHub Security Features](https://docs.github.com/en/code-security)
-- 🐍 [Snyk Documentation](https://docs.snyk.io)
-- 🔍 [CodeQL Documentation](https://codeql.github.com/docs/)
+Fix the flagged code path directly (avoid suppressing alerts without clear
+justification). Note that `npm run ci:preflight` does not run CodeQL locally.

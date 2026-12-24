@@ -1,5 +1,13 @@
 # CI/CD optimization rollout plan
 
+:::note Historical planning document
+This is the September 2026 design and rollout plan. Its foundations are now
+implemented in the repository. For the live pipeline architecture, workflows,
+gates, and local troubleshooting commands, see
+[CI/CD pipeline architecture](../ci-cd-pipelines.md) and the
+[CI test catalog](../ci-test-catalog.md).
+:::
+
 Date: 2026-09-22
 
 Last audited: 2026-09-28
